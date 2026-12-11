@@ -50,7 +50,7 @@ const LAB_META: {
   {
     id: "recursion",
     plate: "Plate III",
-    domain: "Computer Science",
+    domain: "CS · Stack",
     title: "Call-Tree & Stack Machine",
     subtitle: "Frames, Fib memoization & binary search",
     defaultMisc: "shared-var-overwrite",
@@ -58,7 +58,7 @@ const LAB_META: {
   {
     id: "gradient",
     plate: "Plate IV",
-    domain: "Optimization & ML",
+    domain: "ML · Optimization",
     title: "Contour & Momentum Lab",
     subtitle: "Custom f(x,y) AST & SGD/Mom/Adam race",
     defaultMisc: "zero-grad-optimum",
