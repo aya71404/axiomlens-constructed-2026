@@ -34,8 +34,8 @@ Across introductory STEM courses, learners routinely pass symbolic homework whil
 4. **Plate IV — Safe Zero-`eval` Custom `f(x, y)` Contour & 3-Optimizer Race (`GradientLab.tsx` + `mathParser.ts`):**
    - Embeds a custom **recursive-descent mathematical AST parser** (`src/utils/mathParser.ts`, strictly zero `eval` / zero `new Function`) supporting `x, y, pi, e, sin, cos, tan, exp, abs, sqrt, ln, log, tanh, +, -, *, /, ^` and rejecting invalid or injected syntax cleanly.
    - Includes 4 built-in presets (*Twin Local Minima*, *Saddle Trap*, *Narrow Rosenbrock Valley*, *Egg-Crate Oscillations*) plus arbitrary custom `f(x, y)` formulas; clicking anywhere on the 2x Retina topographic contour canvas races **Vanilla SGD**, **Momentum SGD**, and **Adam** simultaneously.
-5. **Cross-Domain Concept Atlas & Hybrid Socratic Coach (`KnowledgeGraphView.tsx`, `DiagnosisSocraticPanel.tsx`):**
-   - Maps empirical errors to published misconception cards, visualizes cross-domain transfers (e.g., *Newtonian Inertia → Gradient Momentum*), guides learners through zero-key Socratic reconstruction and novel-context Transfer Checks, and offers an optional client-side BYOK LLM Socratic follow-up drawer.
+5. **Cross-Domain Concept Atlas & Deterministic Socratic Coach (`KnowledgeGraphView.tsx`, `DiagnosisSocraticPanel.tsx`):**
+   - Maps empirical errors directly to published misconception cards with 1-line empirical citations, visualizes cross-domain transfers (e.g., *Newtonian Inertia → Gradient Momentum*), and guides learners through instant, zero-key, deterministic Socratic reconstruction and novel-context Transfer Checks.
 
 ---
 

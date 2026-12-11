@@ -2,7 +2,7 @@
 
 > **ConstructEd 2026 Hackathon Submission** · Built in the editorial tradition of Bartosz Ciechanowski, Bret Victor's *Explorable Explanations*, and *Distill.pub*.
 
-**AxiomLens** is a browser-native, zero-backend **Counterfactual STEM Misconception Laboratory** that helps students and teachers uncover, quantify, and dismantle entrenched STEM misconceptions before memorizing formulas.
+**AxiomLens** is a browser-native, 100% deterministic, zero-backend, zero-API-key **Counterfactual STEM Misconception Laboratory** that helps students and teachers uncover, quantify, and dismantle entrenched STEM misconceptions before memorizing formulas.
 
 ---
 

@@ -7,6 +7,7 @@ export interface MisconceptionDef {
   labId: LabId;
   name: string;
   shortLabel: string;
+  shortCitation: string;
   literatureRef: string;
   symptom: string;
   whyBrainsBelieveIt: string;
@@ -161,8 +162,9 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "curvilinear-impetus": {
     id: "curvilinear-impetus",
     labId: "impetus",
-    name: "Medieval Impetus Carry-Over (Curvilinear Impetus)",
+    name: "Medieval Impetus Carry-Over",
     shortLabel: "Curved Impetus",
+    shortCitation: "Matches 51% of students — McCloskey (1980); Hestenes et al., FCI (1992)",
     literatureRef:
       "Hestenes, Wells & Swackhamer (1992), Force Concept Inventory, The Physics Teacher 30(3):141–158; McCloskey (1983)",
     symptom:
@@ -239,6 +241,7 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
     labId: "impetus",
     name: "Centrifugal Radial-Fling Fallacy",
     shortLabel: "Radial Fling",
+    shortCitation: "FCI Taxonomy CF (Centrifugal Force) — Hestenes, Wells & Swackhamer (1992)",
     literatureRef:
       "Hestenes, Wells & Swackhamer (1992), Force Concept Inventory (Taxonomy CF), The Physics Teacher 30(3):141–158",
     symptom:
@@ -288,8 +291,9 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "straight-down-drop": {
     id: "straight-down-drop",
     labId: "impetus",
-    name: "Instantaneous Velocity-Reset / Straight-Down Drop Fallacy",
+    name: "Straight-Down Velocity Reset",
     shortLabel: "Straight-Down Drop",
+    shortCitation: "FCI Taxonomy I1 — McCloskey, Washburn & Felch (1983)",
     literatureRef:
       "McCloskey, Washburn & Felch (1983), Journal of Experimental Psychology: Learning, Memory, and Cognition; Hestenes et al. (1992)",
     symptom:
@@ -340,8 +344,9 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "base-rate-neglect": {
     id: "base-rate-neglect",
     labId: "bayes",
-    name: "Base-Rate Neglect & Inverse Probability Confusion",
+    name: "Base-Rate Neglect",
     shortLabel: "Base-Rate Neglect",
+    shortCitation: "Matches 95 of 100 physicians — Eddy (1982); Gigerenzer & Hoffrage (1995)",
     literatureRef:
       "Eddy (1982), Harvard Medical School Mammography Study; Gigerenzer & Hoffrage (1995), Psychological Review 102(4):684–704",
     symptom:
@@ -392,8 +397,9 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "prosecutor-fallacy": {
     id: "prosecutor-fallacy",
     labId: "bayes",
-    name: "Inverse Conditional Calibration Drift",
+    name: "Prior Calibration Drift",
     shortLabel: "Prior Miscalibration",
+    shortCitation: "Inverse conditional weighting — Eddy (1982); Gigerenzer & Hoffrage (1995)",
     literatureRef:
       "Eddy (1982) in Judgment Under Uncertainty; Gigerenzer & Hoffrage (1995), Psychological Review 102(4):684–704",
     symptom:
@@ -444,8 +450,9 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "shared-var-overwrite": {
     id: "shared-var-overwrite",
     labId: "recursion",
-    name: "Shared-Variable Loop Mental Model of Recursion",
+    name: "Shared-Variable Loop Overwrite",
     shortLabel: "Stack Overwrite",
+    shortCitation: "Looping mental model of recursion — Sorva (2013), ACM TOCE; Götschi et al. (2003)",
     literatureRef:
       "Sorva (2013), Notional Machines & Intro Programming, ACM TOCE 13(2); Götschi, Sanders & Galpin (2003), SIGCSE",
     symptom:
@@ -496,8 +503,9 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "base-case-shortcircuit": {
     id: "base-case-shortcircuit",
     labId: "recursion",
-    name: "Base-Case Immediate-Exit (Passive-Flow) Fallacy",
+    name: "Base-Case Immediate Exit",
     shortLabel: "No-Unwind Fallacy",
+    shortCitation: "Passive-flow recursion fallacy — Sorva (2013), ACM TOCE; Kahney (1983)",
     literatureRef:
       "Sorva (2013), ACM TOCE 13(2); Kahney (1983), What Do Novice Programmers Know About Recursion?",
     symptom:
@@ -547,8 +555,9 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "bigger-lr-faster": {
     id: "bigger-lr-faster",
     labId: "gradient",
-    name: "Oversized Step = Faster Convergence Fallacy",
+    name: "Oversized Learning-Rate Fallacy",
     shortLabel: "LR Overshoot",
+    shortCitation: "Stability bound η < 2/L — Goodfellow et al. (2016); Goh (2017), Distill.pub",
     literatureRef:
       "Goodfellow, Bengio & Courville (2016), Deep Learning; Goh (2017), Why Momentum Really Works (Distill.pub)",
     symptom:
@@ -599,8 +608,9 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "zero-grad-optimum": {
     id: "zero-grad-optimum",
     labId: "gradient",
-    name: "Zero-Gradient = Global Minimum Fallacy",
+    name: "Zero-Gradient Optimum Fallacy",
     shortLabel: "Saddle Blindness",
+    shortCitation: "Saddle-point dominance in non-convex loss — Dauphin et al. (2014), NeurIPS",
     literatureRef:
       "Dauphin et al. (2014), Identifying and Attacking the Saddle Point Problem in High-Dimensional Non-Convex Optimization (NeurIPS)",
     symptom:

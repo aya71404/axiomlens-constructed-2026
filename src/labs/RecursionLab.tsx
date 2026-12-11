@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Pause, Play, Sliders, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, Sparkles } from "lucide-react";
 import { EmpiricalMetrics } from "../data/curriculum";
 import { soundEngine } from "../utils/soundEngine";
 import { CANVAS_PALETTES, ThemeMode } from "../utils/theme";
@@ -12,6 +12,7 @@ interface Props {
     empirical?: EmpiricalMetrics
   ) => void;
   hasCommitted: boolean;
+  confidence: number;
   theme: ThemeMode;
 }
 
@@ -93,19 +94,14 @@ function buildFactorialTrace(nInput: number): TraceStep[] {
     const node: TreeNode = { id, parentId, label: `fact(${n})`, argKey: n, depth: stack.length - 1, state: "active" };
     tree.push(node);
 
-    snap(
-      1,
-      `Push Frame #${stack.length} (${addr}): allocates private local n = ${n} (caller's n stays untouched below).`,
-      false,
-      "—"
-    );
+    snap(1, `Push Frame #${stack.length} (${addr}): allocates private local n = ${n}.`, false, "—");
 
     if (n <= 1) {
       frame.pending = "return 1 (base case)";
       frame.status = "returning";
       node.state = "done";
       node.retVal = 1;
-      snap(2, `Base case reached in fact(1) at ${addr}. Returns 1 strictly to its caller one frame below.`, true, "1 → caller");
+      snap(2, `Base case reached at ${addr}. Returns 1 strictly to caller below.`, true, "1 → caller");
       stack.pop();
       return 1;
     }
@@ -118,7 +114,7 @@ function buildFactorialTrace(nInput: number): TraceStep[] {
     node.retVal = res;
     snap(
       4,
-      `Unwind Frame #${stack.length} (${addr}): uses its OWN preserved n = ${n} → ${n} × ${sub} = ${res}.`,
+      `Unwind Frame #${stack.length} (${addr}): preserved local n = ${n} → ${n} × ${sub} = ${res}.`,
       true,
       stack.length === 1 ? `Final = ${res}` : `${res} → caller`
     );
@@ -171,7 +167,7 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
       call: `fib(${n})`,
       addr,
       locals: `n = ${n}`,
-      pending: isCacheHit ? `MEMO HIT → ${memo[n]}` : isRedundant ? `REDUNDANT RECOMPUTE of fib(${n})` : `computing fib(${n})`,
+      pending: isCacheHit ? `MEMO HIT → ${memo[n]}` : isRedundant ? `REDUNDANT recompute` : `computing fib(${n})`,
       status: isCacheHit ? "cached" : isRedundant ? "redundant" : "active",
     };
     stack.push(frame);
@@ -190,12 +186,7 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
 
     if (isCacheHit) {
       node.retVal = memo[n];
-      snap(
-        2,
-        `Cache HIT for fib(${n}) = ${memo[n]}! Memo table skips the entire redundant subtree instantly.`,
-        true,
-        `memo[${n}] = ${memo[n]}`
-      );
+      snap(2, `Cache HIT for fib(${n}) = ${memo[n]} — skips redundant subtree in O(1).`, true, `memo[${n}] = ${memo[n]}`);
       stack.pop();
       return memo[n];
     }
@@ -203,8 +194,8 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
     snap(
       1,
       isRedundant
-        ? `REDUNDANT subcall fib(${n}) pushed at ${addr}! Without memoization, identical subtrees recompute exponentially.`
-        : `Push fib(${n}) at ${addr} (stack depth ${stack.length}).`,
+        ? `REDUNDANT subcall fib(${n}) at ${addr} — recomputing an identical subtree.`
+        : `Push fib(${n}) at ${addr} (depth ${stack.length}).`,
       false,
       "—"
     );
@@ -213,7 +204,7 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
       seenCounts[n] = (seenCounts[n] || 0) + 1;
       if (useMemo) memo[n] = n;
       frame.status = "returning";
-      frame.pending = `return ${n} (base case)`;
+      frame.pending = `return ${n}`;
       node.state = isRedundant ? "redundant" : "done";
       node.retVal = n;
       snap(3, `Base case fib(${n}) returns ${n}.`, true, `${n} → caller`);
@@ -222,19 +213,19 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
     }
 
     const left = run(n - 1, id);
-    frame.pending = `got f(${n - 1})=${left}, now calling f(${n - 2})`;
+    frame.pending = `f(${n - 1})=${left}, calling f(${n - 2})`;
     const right = run(n - 2, id);
     const res = left + right;
     seenCounts[n] = (seenCounts[n] || 0) + 1;
     if (useMemo) memo[n] = res;
 
     frame.status = "returning";
-    frame.pending = `${left} + ${right} = ${res} → return ${res}`;
+    frame.pending = `${left} + ${right} = ${res}`;
     node.state = isRedundant ? "redundant" : "done";
     node.retVal = res;
     snap(
       4,
-      `Unwind fib(${n}): ${left} + ${right} = ${res}${useMemo ? ` (stored in memo[${n}])` : ""}.`,
+      `Unwind fib(${n}): ${left} + ${right} = ${res}${useMemo ? ` (cached)` : ""}.`,
       true,
       stack.length === 1 ? `Final = ${res}` : `${res} → caller`
     );
@@ -285,7 +276,7 @@ function buildBinarySearchTrace(target: number): TraceStep[] {
       id,
       call: `bsearch(${lo}, ${hi})`,
       addr,
-      locals: `lo=${lo}, hi=${hi}, mid=${mid}`,
+      locals: `lo=${lo} hi=${hi} mid=${mid}`,
       pending: lo > hi ? "empty interval" : `arr[${mid}] = ${BSEARCH_ARR[mid]} vs ${target}`,
       status: "active",
     };
@@ -293,42 +284,35 @@ function buildBinarySearchTrace(target: number): TraceStep[] {
     const node: TreeNode = { id, parentId, label: `[${lo}..${hi}]`, argKey: mid, depth: stack.length - 1, state: "active" };
     tree.push(node);
 
-    snap(
-      2,
-      `Frame #${stack.length} (${addr}): inspects midpoint arr[${mid}] = ${BSEARCH_ARR[mid]} inside [${lo}..${hi}].`,
-      false,
-      { lo, hi, mid },
-      "—"
-    );
+    snap(2, `Inspect midpoint arr[${mid}] = ${BSEARCH_ARR[mid]} inside [${lo}..${hi}].`, false, { lo, hi, mid }, "—");
 
     if (lo > hi) {
       frame.status = "returning";
-      frame.pending = "return -1 (not found)";
+      frame.pending = "return -1 (absent)";
       node.state = "done";
       node.retVal = -1;
-      snap(1, `Empty interval (lo > hi): target ${target} absent, return -1.`, true, { lo, hi, mid }, "-1");
+      snap(1, `Empty interval (lo > hi): target ${target} not found.`, true, { lo, hi, mid }, "-1");
       stack.pop();
       return -1;
     }
 
     if (BSEARCH_ARR[mid] === target) {
       frame.status = "returning";
-      frame.pending = `FOUND at index ${mid} → return ${mid}`;
+      frame.pending = `FOUND at [${mid}] → return ${mid}`;
       node.state = "done";
       node.retVal = mid;
-      snap(3, `Match! arr[${mid}] === ${target}. Unwinds index ${mid} back up O(log n) frames.`, true, { lo, hi, mid }, `idx = ${mid}`);
+      snap(3, `Match! arr[${mid}] === ${target}. Unwinds index ${mid} in O(log n).`, true, { lo, hi, mid }, `idx = ${mid}`);
       stack.pop();
       return mid;
     }
 
-    const res =
-      BSEARCH_ARR[mid] < target ? run(mid + 1, hi, id) : run(lo, mid - 1, id);
+    const res = BSEARCH_ARR[mid] < target ? run(mid + 1, hi, id) : run(lo, mid - 1, id);
 
     frame.status = "returning";
-    frame.pending = `passes index ${res} back to caller`;
+    frame.pending = `forwards index ${res}`;
     node.state = "done";
     node.retVal = res;
-    snap(4, `Unwind Frame #${stack.length} (${addr}): forwards index ${res} up the stack.`, true, { lo, hi, mid }, `idx = ${res}`);
+    snap(4, `Unwind Frame #${stack.length}: forwards index ${res} to caller.`, true, { lo, hi, mid }, `idx = ${res}`);
     stack.pop();
     return res;
   }
@@ -342,7 +326,7 @@ const CODE_BY_TRAP: Record<TrapMode, string[]> = {
     "function fact(n) {",
     "  if (n <= 1) return 1;",
     "  const sub = fact(n - 1);",
-    "  return n * sub; // Private frame binding `n`!",
+    "  return n * sub; // Private frame n",
     "}",
   ],
   fibonacci: [
@@ -353,17 +337,17 @@ const CODE_BY_TRAP: Record<TrapMode, string[]> = {
     "}",
   ],
   bsearch: [
-    "function bsearch(arr, target, lo, hi) {",
-    "  const mid = (lo + hi) >> 1; // Halves interval",
-    "  if (arr[mid] === target) return mid;",
-    "  return arr[mid] < target ? bsearch(..., mid+1, hi) : bsearch(..., lo, mid-1);",
-    "}",
+    "function bsearch(arr, t, lo, hi) {",
+    "  const mid = (lo + hi) >> 1;",
+    "  if (arr[mid] === t) return mid;",
+    "  return arr[mid] < t ? bsearch(..., mid+1, hi)",
+    "                      : bsearch(..., lo, mid-1);",
   ],
 };
 
 type RecChoice = "correct_24" | "overwrite_1" | "shortcircuit_1";
 
-export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, theme }) => {
+export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, confidence, theme }) => {
   const [trap, setTrap] = useState<TrapMode>("factorial");
   const [factN, setFactN] = useState<number>(4);
   const [fibN, setFibN] = useState<number>(5);
@@ -371,7 +355,6 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, t
   const [targetVal, setTargetVal] = useState<number>(68);
 
   const [choice, setChoice] = useState<RecChoice | null>(null);
-  const [confidence, setConfidence] = useState<number>(75);
   const [stepIdx, setStepIdx] = useState<number>(0);
   const [autoPlaying, setAutoPlaying] = useState<boolean>(false);
   const [revealed, setRevealed] = useState<boolean>(hasCommitted);
@@ -384,8 +367,8 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, t
 
   const safeStepIdx = Math.min(stepIdx, trace.length - 1);
   const snap = trace[safeStepIdx];
+  const interactiveUnlocked = revealed || trap !== "factorial";
 
-  // Auto-step timer with acoustic harmonic depth pitch!
   useEffect(() => {
     if (!autoPlaying) return;
     if (safeStepIdx >= trace.length - 1) {
@@ -410,7 +393,12 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, t
     soundEngine.playDetent(true);
     setTrap(nextTrap);
     setAutoPlaying(false);
-    setStepIdx(0);
+    // Start Fibonacci at full tree or near-peak step so visual contrast is immediate!
+    if (nextTrap === "fibonacci") {
+      setStepIdx(999);
+    } else {
+      setStepIdx(0);
+    }
   };
 
   const handleCommit = () => {
@@ -418,8 +406,7 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, t
     setRevealed(true);
     setTrap("factorial");
     setFactN(4);
-    const peakStep = 3; // Peak depth of fact(4)
-    setStepIdx(peakStep);
+    setStepIdx(3); // Peak depth of fact(4)
 
     const correct = choice === "correct_24";
     const miscId =
@@ -436,22 +423,21 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, t
       label: correct
         ? "Isolated LIFO Frame Model"
         : choice === "overwrite_1"
-          ? "Shared-Variable Loop Overwrite"
+          ? "Shared-Variable Overwrite"
           : "Base-Case Immediate Exit",
       summary: correct
-        ? "Predicted fact(4) = 24 with isolated frames"
+        ? "Predicted fact(4) = 24 across 4 isolated frames"
         : choice === "overwrite_1"
-          ? "Predicted shared `n` overwritten to 1 (1×1×1×1 = 1)"
-          : "Predicted immediate base-case exit returning 1",
+          ? "Predicted shared n overwritten to 1 (1×1×1×1)"
+          : "Predicted base case exits immediately with 1",
       predictedValue: choice === "correct_24" ? "24" : "1",
       groundTruthValue: "24 (4 isolated frames)",
     });
   };
 
-  // Layout SVG Call-Tree positions cleanly using subtree leaf spacing
   const treeLayout = useMemo(() => {
     const nodes = snap.treeNodes;
-    if (nodes.length === 0) return { positions: new Map<number, { x: number; y: number }>(), width: 520, height: 150 };
+    if (nodes.length === 0) return { positions: new Map<number, { x: number; y: number }>(), width: 640, height: 175 };
 
     const childrenMap = new Map<number | null, TreeNode[]>();
     for (const n of nodes) {
@@ -468,7 +454,7 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, t
       if (depth > maxDepth) maxDepth = depth;
       const kids = childrenMap.get(id) || [];
       if (kids.length === 0) {
-        const x = leafCursor * 56 + 34;
+        const x = leafCursor * 58 + 36;
         leafCursor++;
         xMap.set(id, x);
         return x;
@@ -483,508 +469,123 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, t
     roots.forEach((r) => assign(r.id, 0));
 
     const positions = new Map<number, { x: number; y: number }>();
-    const rawW = Math.max(520, leafCursor * 56 + 40);
-    const offsetX = Math.max(0, (520 - (leafCursor * 56 + 20)) / 2);
+    const contentW = leafCursor * 58 + 20;
+    const rawW = Math.max(640, contentW + 32);
+    const offsetX = Math.max(0, (rawW - contentW) / 2);
     for (const n of nodes) {
       positions.set(n.id, {
         x: (xMap.get(n.id) ?? 40) + offsetX,
         y: 26 + n.depth * 42,
       });
     }
-    return { positions, width: rawW, height: Math.max(125, (maxDepth + 1) * 42 + 24) };
+    return { positions, width: rawW, height: Math.max(175, (maxDepth + 1) * 42 + 24) };
   }, [snap.treeNodes]);
 
   const pal = CANVAS_PALETTES[theme];
 
   return (
-    <div>
-      {/* 3 Classic CS1 Misconception Trap Switcher */}
-      <div className="preset-strip">
-        <button className={`preset-btn ${trap === "factorial" ? "active" : ""}`} onClick={() => switchTrap("factorial")}>
-          1. Factorial Stack Frames
-        </button>
-        <button className={`preset-btn ${trap === "fibonacci" ? "active" : ""}`} onClick={() => switchTrap("fibonacci")}>
-          2. Exponential Fibonacci Tree
-        </button>
-        <button className={`preset-btn ${trap === "bsearch" ? "active" : ""}`} onClick={() => switchTrap("bsearch")}>
-          3. Binary Search Half-Interval
-        </button>
-      </div>
+    <>
+      {/* Clean 1-Row Mode & Parameter Switcher */}
+      <div className="bench-bar">
+        <div className="preset-strip">
+          <button className={`preset-btn ${trap === "factorial" ? "active" : ""}`} onClick={() => switchTrap("factorial")}>
+            Factorial
+          </button>
+          <button className={`preset-btn ${trap === "fibonacci" ? "active" : ""}`} onClick={() => switchTrap("fibonacci")}>
+            Fibonacci + Memoize
+          </button>
+          <button className={`preset-btn ${trap === "bsearch" ? "active" : ""}`} onClick={() => switchTrap("bsearch")}>
+            Binary Search
+          </button>
+        </div>
 
-      {/* Synchronized Code Plate */}
-      <div className="code-plate" style={{ marginBottom: 10 }}>
-        {CODE_BY_TRAP[trap].map((line, i) => {
-          const lineNo = i + 1;
-          const highlighted = (revealed || trap !== "factorial") && snap.line === lineNo;
-          return (
-            <div
-              key={lineNo}
-              style={{
-                padding: "1px 8px",
-                borderRadius: 4,
-                background: highlighted ? "rgba(90, 155, 255, 0.25)" : "transparent",
-                borderLeft: highlighted ? "3px solid #5A9BFF" : "3px solid transparent",
-              }}
-            >
-              <span style={{ color: "#788398", marginRight: 12 }}>{lineNo}</span>
-              {line}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Interactive Time Machine & Call-Tree + Stack Memory Inspector */}
-      {revealed || trap !== "factorial" ? (
-        <div>
-          {/* Time Machine Transport Controls */}
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              marginBottom: 8,
-            }}
-          >
-            <strong className="mono" style={{ fontSize: 12 }}>
-              TIME MACHINE · STEP {snap.step}/{trace.length} · DEPTH {snap.frames.length}
-            </strong>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {trap === "factorial" && (
+            <div className="preset-strip">
+              <span className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>n = {factN}</span>
               <button
-                className="btn btn-secondary"
-                style={{ padding: "5px 9px", fontSize: 12 }}
-                disabled={safeStepIdx === 0}
+                className="btn btn-sm btn-ghost"
+                style={{ padding: "3px 6px" }}
+                disabled={factN <= 2}
                 onClick={() => {
-                  setAutoPlaying(false);
-                  jumpStep(safeStepIdx - 1);
+                  soundEngine.playDetent();
+                  setFactN((n) => Math.max(2, n - 1));
+                  setStepIdx(0);
                 }}
+                aria-label="Decrease n"
               >
-                <ChevronLeft size={14} /> Prev
+                <Minus size={12} />
               </button>
               <button
-                className="btn btn-brass"
-                style={{ padding: "5px 10px", fontSize: 12 }}
+                className="btn btn-sm btn-ghost"
+                style={{ padding: "3px 6px" }}
+                disabled={factN >= 6}
                 onClick={() => {
-                  if (safeStepIdx >= trace.length - 1) setStepIdx(0);
-                  setAutoPlaying((a) => !a);
+                  soundEngine.playDetent();
+                  setFactN((n) => Math.min(6, n + 1));
+                  setStepIdx(0);
                 }}
+                aria-label="Increase n"
               >
-                {autoPlaying ? <Pause size={13} /> : <Play size={13} />} {autoPlaying ? "Pause" : "Auto-Step"}
-              </button>
-              <button
-                className="btn btn-cobalt"
-                style={{ padding: "5px 9px", fontSize: 12 }}
-                disabled={safeStepIdx === trace.length - 1}
-                onClick={() => {
-                  setAutoPlaying(false);
-                  jumpStep(safeStepIdx + 1);
-                }}
-              >
-                Next <ChevronRight size={14} />
+                <Plus size={12} />
               </button>
             </div>
-          </div>
+          )}
 
-          {/* Step Scrubber */}
-          <input
-            type="range"
-            min={0}
-            max={trace.length - 1}
-            value={safeStepIdx}
-            onChange={(e) => {
-              setAutoPlaying(false);
-              jumpStep(Number(e.target.value));
-            }}
-            style={{ marginBottom: 10 }}
-          />
-
-          {/* Fibonacci Call-Tree Visualizer with Redundant Vermilion vs Memoized Emerald! */}
           {trap === "fibonacci" && (
-            <div style={{ marginBottom: 10 }}>
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  marginBottom: 6,
-                }}
-              >
-                <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-secondary)" }}>
-                  CALLS SO FAR: <strong style={{ color: "var(--ink)" }}>{snap.totalCallsSoFar}</strong> · REDUNDANT:{" "}
-                  <strong style={{ color: snap.redundantCallsSoFar > 0 ? "var(--vermilion)" : "var(--emerald)" }}>
-                    {snap.redundantCallsSoFar}
-                  </strong>
-                </div>
+            <>
+              <div className="preset-strip">
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>n = {fibN}</span>
                 <button
-                  className={`btn ${memoize ? "btn-primary" : "btn-secondary"}`}
-                  style={{
-                    padding: "5px 11px",
-                    fontSize: 11.5,
-                    background: memoize ? "var(--emerald)" : undefined,
-                    borderColor: memoize ? "var(--emerald)" : undefined,
-                  }}
+                  className="btn btn-sm btn-ghost"
+                  style={{ padding: "3px 6px" }}
+                  disabled={fibN <= 3}
                   onClick={() => {
-                    soundEngine.playChime();
-                    setMemoize((m) => !m);
-                    setStepIdx(0);
-                    setAutoPlaying(false);
+                    soundEngine.playDetent();
+                    setFibN((n) => Math.max(3, n - 1));
+                    setStepIdx(999);
                   }}
+                  aria-label="Decrease Fibonacci n"
                 >
-                  <Sparkles size={13} /> {memoize ? "Memoization ON (O(n) Emerald)" : "Enable Memoization Cache"}
+                  <Minus size={12} />
+                </button>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  style={{ padding: "3px 6px" }}
+                  disabled={fibN >= 6}
+                  onClick={() => {
+                    soundEngine.playDetent();
+                    setFibN((n) => Math.min(6, n + 1));
+                    setStepIdx(999);
+                  }}
+                  aria-label="Increase Fibonacci n"
+                >
+                  <Plus size={12} />
                 </button>
               </div>
 
-              <div className="tree-canvas-wrap">
-                <svg
-                  viewBox={`0 0 ${treeLayout.width} ${treeLayout.height}`}
-                  style={{ width: "100%", height: "auto", minHeight: 130, display: "block" }}
-                >
-                  {/* Edges */}
-                  {snap.treeNodes.map((node) => {
-                    if (node.parentId === null) return null;
-                    const p = treeLayout.positions.get(node.parentId);
-                    const c = treeLayout.positions.get(node.id);
-                    if (!p || !c) return null;
-                    return (
-                      <line
-                        key={`e-${node.id}`}
-                        x1={p.x}
-                        y1={p.y + 13}
-                        x2={c.x}
-                        y2={c.y - 13}
-                        stroke={node.isRedundant ? pal.vermilion : node.isCacheHit ? pal.emerald : pal.inkMuted}
-                        strokeWidth={node.isRedundant || node.isCacheHit ? 1.8 : 1.2}
-                        strokeDasharray={node.isCacheHit ? "3 3" : undefined}
-                      />
-                    );
-                  })}
-                  {/* Nodes */}
-                  {snap.treeNodes.map((node) => {
-                    const pos = treeLayout.positions.get(node.id);
-                    if (!pos) return null;
-                    const stroke = node.isCacheHit
-                      ? pal.emerald
-                      : node.isRedundant
-                        ? pal.vermilion
-                        : node.state === "active"
-                          ? pal.cobalt
-                          : pal.inkSoft;
-                    const fill = node.isCacheHit
-                      ? pal.emeraldSoft
-                      : node.isRedundant
-                        ? pal.vermilionSoft
-                        : node.state === "active"
-                          ? pal.cobaltSoft
-                          : pal.bg;
-                    return (
-                      <g key={node.id} transform={`translate(${pos.x}, ${pos.y})`}>
-                        <rect x={-23} y={-13} width={46} height={26} rx={6} fill={fill} stroke={stroke} strokeWidth={1.6} />
-                        <text
-                          textAnchor="middle"
-                          y={3}
-                          fontSize="10"
-                          fontWeight="700"
-                          fontFamily="IBM Plex Mono, monospace"
-                          fill={stroke}
-                        >
-                          {node.label}
-                          {node.retVal !== undefined ? `=${node.retVal}` : ""}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
-              </div>
-
-              {memoize && snap.memoSnapshot && (
-                <div className="empirical-callout" style={{ marginTop: 6 }}>
-                  <strong>memo cache:</strong>{" "}
-                  {Object.keys(snap.memoSnapshot).length === 0
-                    ? "{ empty }"
-                    : `{ ${Object.entries(snap.memoSnapshot)
-                        .map(([k, v]) => `${k}: ${v}`)
-                        .join(", ")} }`}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Binary Search Live Sorted Array Half-Interval Strip */}
-          {trap === "bsearch" && snap.bsearchBounds && (
-            <div style={{ marginBottom: 10 }}>
-              <div className="mono" style={{ fontSize: 11, color: "var(--ink-muted)", marginBottom: 5 }}>
-                SEARCHING FOR TARGET = {snap.bsearchBounds.target} · ACTIVE INTERVAL [{snap.bsearchBounds.lo}..
-                {snap.bsearchBounds.hi}] · MID = {snap.bsearchBounds.mid}
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: `repeat(${BSEARCH_ARR.length}, 1fr)`, gap: 4 }}>
-                {BSEARCH_ARR.map((val, idx) => {
-                  const inRange = idx >= snap.bsearchBounds!.lo && idx <= snap.bsearchBounds!.hi;
-                  const isMid = idx === snap.bsearchBounds!.mid;
-                  const isFound = isMid && val === snap.bsearchBounds!.target;
-                  return (
-                    <div
-                      key={idx}
-                      className="mono"
-                      style={{
-                        textAlign: "center",
-                        padding: "6px 2px",
-                        borderRadius: 6,
-                        fontSize: 11.5,
-                        fontWeight: isMid ? 700 : 500,
-                        opacity: inRange ? 1 : 0.3,
-                        background: isFound
-                          ? "var(--emerald-soft)"
-                          : isMid
-                            ? "var(--cobalt-soft)"
-                            : "var(--bg-subtle)",
-                        border: `1.5px solid ${
-                          isFound ? "var(--emerald)" : isMid ? "var(--cobalt)" : "var(--border)"
-                        }`,
-                        color: isFound ? "var(--emerald)" : isMid ? "var(--cobalt)" : "var(--ink)",
-                      }}
-                    >
-                      <div>{val}</div>
-                      <div style={{ fontSize: 9, color: "var(--ink-muted)" }}>[{idx}]</div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Call-Stack Memory Frame Inspector */}
-          <div className="stack-tower">
-            {snap.frames.map((fr, idx) => (
-              <div
-                key={`${fr.id}-${idx}`}
-                className={`stack-frame ${
-                  fr.status === "active"
-                    ? "active-frame"
-                    : fr.status === "returning" || fr.status === "cached"
-                      ? "returning-frame"
-                      : fr.status === "redundant"
-                        ? "redundant-frame"
-                        : ""
-                }`}
+              <button
+                className={`btn btn-sm ${memoize ? "btn-emerald" : "btn-secondary"}`}
+                onClick={() => {
+                  soundEngine.playChime();
+                  setMemoize((m) => !m);
+                  setStepIdx(999);
+                  setAutoPlaying(false);
+                }}
               >
-                <div>
-                  <div className="mono" style={{ fontWeight: 700, fontSize: 12.5 }}>
-                    Frame #{idx + 1}: {fr.call}{" "}
-                    <span style={{ fontWeight: 500, color: "var(--ink-muted)", fontSize: 11 }}>@ {fr.addr}</span>
-                  </div>
-                  <div style={{ fontSize: 11.5, color: "var(--ink-secondary)" }}>{fr.pending}</div>
-                </div>
-                <div
-                  className="mono"
-                  style={{
-                    padding: "3px 9px",
-                    borderRadius: 6,
-                    background:
-                      fr.status === "redundant"
-                        ? "var(--vermilion-soft)"
-                        : fr.status === "cached"
-                          ? "var(--emerald-soft)"
-                          : "var(--cobalt-soft)",
-                    border: `1px solid ${
-                      fr.status === "redundant"
-                        ? "var(--vermilion-border)"
-                        : fr.status === "cached"
-                          ? "var(--emerald-border)"
-                          : "var(--cobalt-border)"
-                    }`,
-                    color:
-                      fr.status === "redundant"
-                        ? "var(--vermilion)"
-                        : fr.status === "cached"
-                          ? "var(--emerald)"
-                          : "var(--cobalt)",
-                    fontWeight: 700,
-                    fontSize: 11.5,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {fr.locals}
-                </div>
-              </div>
-            ))}
-          </div>
+                <Sparkles size={12} /> {memoize ? "Memoize ON · O(n)" : "Enable Memoize"}
+              </button>
+            </>
+          )}
 
-          <div
-            style={{
-              marginTop: 8,
-              padding: "9px 12px",
-              borderRadius: 7,
-              background: "var(--cobalt-soft)",
-              border: "1px solid var(--cobalt-border)",
-              fontSize: 12.5,
-              display: "flex",
-              justifyContent: "space-between",
-              gap: 10,
-            }}
-          >
-            <span>{snap.caption}</span>
-            <strong className="mono" style={{ whiteSpace: "nowrap", color: "var(--cobalt)" }}>
-              {snap.outputSoFar}
-            </strong>
-          </div>
-
-          <div className="per-benchmark">
-            <strong>CS Education Research (Sorva, 2013 — ACM TOCE 13(2)):</strong> Exposing the explicit{" "}
-            <em>Notional Machine</em> — isolated activation records with distinct stack addresses and return-time
-            unwinding — eliminates the novice "looping / shared-variable overwrite" mental model of recursion.
-          </div>
-        </div>
-      ) : (
-        <div
-          style={{
-            padding: "16px 14px",
-            background: "var(--bg-subtle)",
-            border: "1px dashed var(--border-strong)",
-            borderRadius: 8,
-            marginBottom: 10,
-            fontSize: 13,
-            color: "var(--ink-secondary)",
-          }}
-        >
-          Commit your mental model of <code className="mono">fact(4)</code> below to unlock the acoustic Call-Stack
-          Time Machine — or switch tabs above to inspect the live Exponential Fibonacci Call-Tree and Binary Search
-          notional machine.
-        </div>
-      )}
-
-      {/* Diagnostic Prediction Prompt */}
-      <div style={{ marginTop: 12 }}>
-        <strong style={{ fontSize: 13.5 }}>
-          Predict what <code className="mono">fact(4)</code> returns AND what happens to Frame #1&apos;s local{" "}
-          <code className="mono">n</code> once <code className="mono">fact(1)</code> finishes:
-        </strong>
-        <div className="choice-list">
-          <button
-            className={`choice-btn ${choice === "overwrite_1" ? "selected" : ""}`}
-            onClick={() => {
-              soundEngine.playDetent();
-              setChoice("overwrite_1");
-            }}
-          >
-            <strong>A. Returns 1 (Shared Variable Overwrite)</strong> — Deeper calls mutate the single variable{" "}
-            <code className="mono">n</code> down to 1, so unwinding multiplies <code className="mono">1 × 1 × 1 × 1</code>.
-          </button>
-          <button
-            className={`choice-btn ${choice === "shortcircuit_1" ? "selected" : ""}`}
-            onClick={() => {
-              soundEngine.playDetent();
-              setChoice("shortcircuit_1");
-            }}
-          >
-            <strong>B. Returns 1 (Base-Case Exit)</strong> — Once <code className="mono">n &lt;= 1</code> triggers{" "}
-            <code className="mono">return 1</code>, the whole function immediately terminates with 1.
-          </button>
-          <button
-            className={`choice-btn ${choice === "correct_24" ? "selected" : ""}`}
-            onClick={() => {
-              soundEngine.playDetent();
-              setChoice("correct_24");
-            }}
-          >
-            <strong>C. Returns 24 (Isolated Stack Frames)</strong> — Four separate stack frames preserve{" "}
-            <code className="mono">n = 4, 3, 2, 1</code> at distinct addresses and unwind{" "}
-            <code className="mono">1 → 2 → 6 → 24</code>.
-          </button>
-        </div>
-
-        <div className="slider-block">
-          <div className="slider-row">
-            <span>Confidence Calibration (Brier Telemetry)</span>
-            <span className="mono" style={{ color: "var(--cobalt)" }}>
-              {confidence}%
-            </span>
-          </div>
-          <input
-            type="range"
-            min={10}
-            max={100}
-            step={5}
-            value={confidence}
-            onChange={(e) => {
-              soundEngine.playDetent();
-              setConfidence(Number(e.target.value));
-            }}
-          />
-        </div>
-
-        <button className="btn btn-primary" disabled={!choice} onClick={handleCommit}>
-          <Play size={15} /> {revealed ? "Re-verify Mental Model" : "Launch Call-Stack Time Machine"}
-        </button>
-      </div>
-
-      {/* Build Your Own Counterexample — Input Sandbox */}
-      <div className="sandbox-box">
-        <div className="sandbox-title">
-          <span>
-            <Sliders size={12} style={{ verticalAlign: "-1px", marginRight: 5 }} />
-            Counterexample Sandbox — Vary Input Depth &amp; Memoization
-          </span>
-          <span className="mono">Acoustic Pitch = Stack Depth</span>
-        </div>
-
-        {trap === "factorial" && (
-          <div>
-            <div className="slider-row">
-              <span>Input n for fact(n)</span>
-              <span className="mono">n = {factN}</span>
-            </div>
-            <input
-              type="range"
-              min={2}
-              max={6}
-              step={1}
-              value={factN}
-              onChange={(e) => {
-                soundEngine.playDetent();
-                setFactN(Number(e.target.value));
-                setStepIdx(0);
-              }}
-            />
-          </div>
-        )}
-
-        {trap === "fibonacci" && (
-          <div>
-            <div className="slider-row">
-              <span>Input n for fib(n)</span>
-              <span className="mono">
-                n = {fibN} ({trace[trace.length - 1]?.totalCallsSoFar} calls total)
-              </span>
-            </div>
-            <input
-              type="range"
-              min={3}
-              max={6}
-              step={1}
-              value={fibN}
-              onChange={(e) => {
-                soundEngine.playDetent();
-                setFibN(Number(e.target.value));
-                setStepIdx(0);
-              }}
-            />
-          </div>
-        )}
-
-        {trap === "bsearch" && (
-          <div>
-            <div className="slider-row">
-              <span>Target Element to Search</span>
-              <span className="mono">target = {targetVal}</span>
-            </div>
-            <div className="preset-strip" style={{ marginBottom: 0 }}>
-              {[3, 14, 42, 68, 91, 50].map((v) => (
+          {trap === "bsearch" && (
+            <div className="preset-strip">
+              <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-muted)" }}>Target:</span>
+              {[14, 42, 68, 50].map((v) => (
                 <button
                   key={v}
                   className={`preset-btn ${targetVal === v ? "active" : ""}`}
+                  style={{ padding: "3px 8px", fontSize: 11 }}
                   onClick={() => {
                     soundEngine.playDetent();
                     setTargetVal(v);
@@ -995,9 +596,364 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, t
                 </button>
               ))}
             </div>
+          )}
+        </div>
+      </div>
+
+      {/* Spacious Visual Instrument Stage */}
+      <div className="stack-visual-stage">
+        {/* Fibonacci Live Call-Tree (Crimson Redundant vs Emerald Memo Hit) */}
+        {trap === "fibonacci" && (
+          <div>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+              <div className="mono" style={{ fontSize: 11, color: "var(--ink-secondary)", display: "flex", gap: 12 }}>
+                <span>
+                  Calls: <strong style={{ color: "var(--ink)" }}>{snap.totalCallsSoFar}</strong>
+                </span>
+                <span>
+                  Redundant:{" "}
+                  <strong style={{ color: snap.redundantCallsSoFar > 0 ? "var(--vermilion)" : "var(--emerald)" }}>
+                    {snap.redundantCallsSoFar}
+                  </strong>
+                </span>
+              </div>
+              <div className="mono" style={{ fontSize: 10.5, display: "flex", gap: 10, color: "var(--ink-muted)" }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <span className="swatch" style={{ background: "var(--vermilion)" }} /> Redundant
+                </span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <span className="swatch" style={{ background: "var(--emerald)" }} /> Memo Hit
+                </span>
+              </div>
+            </div>
+
+            <div className="tree-canvas-wrap">
+              <svg
+                viewBox={`0 0 ${treeLayout.width} ${treeLayout.height}`}
+                style={{ width: "100%", height: "auto", minHeight: 196, display: "block" }}
+              >
+                {snap.treeNodes.map((node) => {
+                  if (node.parentId === null) return null;
+                  const p = treeLayout.positions.get(node.parentId);
+                  const c = treeLayout.positions.get(node.id);
+                  if (!p || !c) return null;
+                  return (
+                    <line
+                      key={`e-${node.id}`}
+                      x1={p.x}
+                      y1={p.y + 13}
+                      x2={c.x}
+                      y2={c.y - 13}
+                      stroke={node.isRedundant ? pal.vermilion : node.isCacheHit ? pal.emerald : pal.inkMuted}
+                      strokeWidth={node.isRedundant || node.isCacheHit ? 2 : 1.2}
+                      strokeDasharray={node.isCacheHit ? "4 3" : undefined}
+                    />
+                  );
+                })}
+                {snap.treeNodes.map((node) => {
+                  const pos = treeLayout.positions.get(node.id);
+                  if (!pos) return null;
+                  const stroke = node.isCacheHit
+                    ? pal.emerald
+                    : node.isRedundant
+                      ? pal.vermilion
+                      : node.state === "active"
+                        ? pal.cobalt
+                        : pal.inkSoft;
+                  const fill = node.isCacheHit
+                    ? pal.emeraldSoft
+                    : node.isRedundant
+                      ? pal.vermilionSoft
+                      : node.state === "active"
+                        ? pal.cobaltSoft
+                        : pal.bg;
+                  return (
+                    <g key={node.id} transform={`translate(${pos.x}, ${pos.y})`}>
+                      <rect x={-25} y={-13} width={50} height={26} rx={6} fill={fill} stroke={stroke} strokeWidth={1.7} />
+                      <text
+                        textAnchor="middle"
+                        y={3.5}
+                        fontSize="10"
+                        fontWeight="700"
+                        fontFamily="IBM Plex Mono, monospace"
+                        fill={stroke}
+                      >
+                        {node.label}
+                        {node.retVal !== undefined ? `=${node.retVal}` : ""}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          </div>
+        )}
+
+        {/* Binary Search Live Half-Interval Array Strip */}
+        {trap === "bsearch" && snap.bsearchBounds && (
+          <div>
+            <div className="mono" style={{ fontSize: 11, color: "var(--ink-muted)", marginBottom: 6 }}>
+              INTERVAL [{snap.bsearchBounds.lo}..{snap.bsearchBounds.hi}] · MID = {snap.bsearchBounds.mid} · TARGET ={" "}
+              <strong style={{ color: "var(--ink)" }}>{snap.bsearchBounds.target}</strong>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: `repeat(${BSEARCH_ARR.length}, 1fr)`, gap: 5 }}>
+              {BSEARCH_ARR.map((val, idx) => {
+                const inRange = idx >= snap.bsearchBounds!.lo && idx <= snap.bsearchBounds!.hi;
+                const isMid = idx === snap.bsearchBounds!.mid;
+                const isFound = isMid && val === snap.bsearchBounds!.target;
+                return (
+                  <div
+                    key={idx}
+                    className="mono"
+                    style={{
+                      textAlign: "center",
+                      padding: "8px 2px",
+                      borderRadius: 7,
+                      fontSize: 12,
+                      fontWeight: isMid ? 700 : 500,
+                      opacity: inRange ? 1 : 0.28,
+                      background: isFound
+                        ? "var(--emerald-soft)"
+                        : isMid
+                          ? "var(--cobalt-soft)"
+                          : "var(--bg-card)",
+                      border: `1.5px solid ${isFound ? "var(--emerald)" : isMid ? "var(--cobalt)" : "var(--border)"}`,
+                      color: isFound ? "var(--emerald)" : isMid ? "var(--cobalt)" : "var(--ink)",
+                    }}
+                  >
+                    <div>{val}</div>
+                    <div style={{ fontSize: 9, color: "var(--ink-muted)" }}>[{idx}]</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Synchronized Code Plate + Stack-Frame Memory Tower */}
+        <div className="stack-split">
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div className="code-plate" style={{ flex: 1 }}>
+              {CODE_BY_TRAP[trap].map((line, i) => {
+                const lineNo = i + 1;
+                const highlighted = interactiveUnlocked && snap.line === lineNo;
+                return (
+                  <div
+                    key={lineNo}
+                    style={{
+                      padding: "2px 8px",
+                      borderRadius: 4,
+                      background: highlighted ? "rgba(90, 155, 255, 0.24)" : "transparent",
+                      borderLeft: highlighted ? "2.5px solid #5A9BFF" : "2.5px solid transparent",
+                    }}
+                  >
+                    <span style={{ color: "#687489", marginRight: 10 }}>{lineNo}</span>
+                    {line}
+                  </div>
+                );
+              })}
+            </div>
+
+            {trap === "fibonacci" && memoize && snap.memoSnapshot && (
+              <div className="trace-caption-bar mono" style={{ fontSize: 11 }}>
+                <span style={{ color: "var(--emerald)", fontWeight: 700 }}>memo</span>
+                <span>
+                  {Object.keys(snap.memoSnapshot).length === 0
+                    ? "{ }"
+                    : `{ ${Object.entries(snap.memoSnapshot)
+                        .map(([k, v]) => `${k}:${v}`)
+                        .join(", ")} }`}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Isolated Call-Stack Memory Tower */}
+          <div className="stack-tower" style={{ minHeight: trap === "fibonacci" ? 136 : 265 }}>
+            {interactiveUnlocked ? (
+              snap.frames.map((fr, idx) => (
+                <div
+                  key={`${fr.id}-${idx}`}
+                  className={`stack-frame ${
+                    fr.status === "active"
+                      ? "active-frame"
+                      : fr.status === "returning" || fr.status === "cached"
+                        ? "returning-frame"
+                        : fr.status === "redundant"
+                          ? "redundant-frame"
+                          : ""
+                  }`}
+                >
+                  <div>
+                    <div className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
+                      #{idx + 1} {fr.call}{" "}
+                      <span style={{ fontWeight: 500, color: "var(--ink-muted)", fontSize: 10.5 }}>{fr.addr}</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--ink-secondary)" }}>{fr.pending}</div>
+                  </div>
+                  <div
+                    className="mono"
+                    style={{
+                      padding: "2px 8px",
+                      borderRadius: 5,
+                      background:
+                        fr.status === "redundant"
+                          ? "var(--vermilion-soft)"
+                          : fr.status === "cached" || fr.status === "returning"
+                            ? "var(--emerald-soft)"
+                            : "var(--cobalt-soft)",
+                      border: `1px solid ${
+                        fr.status === "redundant"
+                          ? "var(--vermilion-border)"
+                          : fr.status === "cached" || fr.status === "returning"
+                            ? "var(--emerald-border)"
+                            : "var(--cobalt-border)"
+                      }`,
+                      color:
+                        fr.status === "redundant"
+                          ? "var(--vermilion)"
+                          : fr.status === "cached" || fr.status === "returning"
+                            ? "var(--emerald)"
+                            : "var(--cobalt)",
+                      fontWeight: 700,
+                      fontSize: 11,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {fr.locals}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div
+                style={{
+                  margin: "auto",
+                  textAlign: "center",
+                  padding: "16px 18px",
+                  maxWidth: 320,
+                }}
+              >
+                <div className="serif" style={{ fontSize: 17, fontWeight: 600, color: "var(--ink)", marginBottom: 6 }}>
+                  Call-Stack Memory Bench
+                </div>
+                <div style={{ fontSize: 12, color: "var(--ink-muted)", lineHeight: 1.5 }}>
+                  Commit your mental model for <code className="mono">fact(4)</code> below to watch isolated frames
+                  push and unwind — or open <strong>Fibonacci + Memoize</strong> above immediately.
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Live Single-Line Execution Readout */}
+        {interactiveUnlocked && (
+          <div className="trace-caption-bar">
+            <span>{snap.caption}</span>
+            <strong className="mono" style={{ whiteSpace: "nowrap", color: "var(--cobalt)", fontSize: 11.5 }}>
+              {snap.outputSoFar}
+            </strong>
           </div>
         )}
       </div>
-    </div>
+
+      {/* Tactile Play / Step Transport Dock */}
+      {interactiveUnlocked && (
+        <div className="bench-dock">
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button
+              className="btn btn-sm btn-secondary"
+              disabled={safeStepIdx === 0}
+              onClick={() => {
+                setAutoPlaying(false);
+                jumpStep(safeStepIdx - 1);
+              }}
+            >
+              <ChevronLeft size={13} /> Step
+            </button>
+            <button
+              className="btn btn-sm btn-primary"
+              onClick={() => {
+                if (safeStepIdx >= trace.length - 1) setStepIdx(0);
+                setAutoPlaying((a) => !a);
+              }}
+            >
+              {autoPlaying ? <Pause size={13} /> : <Play size={13} />} {autoPlaying ? "Pause" : "Play"}
+            </button>
+            <button
+              className="btn btn-sm btn-secondary"
+              disabled={safeStepIdx === trace.length - 1}
+              onClick={() => {
+                setAutoPlaying(false);
+                jumpStep(safeStepIdx + 1);
+              }}
+            >
+              Step <ChevronRight size={13} />
+            </button>
+          </div>
+
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0, trace.length - 1)}
+            value={safeStepIdx}
+            aria-label="Execution step scrubber"
+            style={{ flex: 1, minWidth: 140 }}
+            onChange={(e) => {
+              setAutoPlaying(false);
+              jumpStep(Number(e.target.value));
+            }}
+          />
+
+          <span className="mono" style={{ fontSize: 11, color: "var(--ink-muted)", whiteSpace: "nowrap" }}>
+            Step {snap.step}/{trace.length} · Depth {snap.frames.length}
+          </span>
+        </div>
+      )}
+
+      {/* Compact 3-Option Prediction Strip */}
+      <div className="bench-subdock">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 8 }}>
+          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)" }}>
+            Predict <code className="mono">fact(4)</code> return value &amp; Frame #1&apos;s <code className="mono">n</code>:
+          </span>
+          <button className="btn btn-sm btn-primary" disabled={!choice} onClick={handleCommit}>
+            <Play size={12} /> {revealed ? "Re-verify Stack" : "Verify & Run Stack"}
+          </button>
+        </div>
+
+        <div className="predict-row">
+          <button
+            className={`predict-card ${choice === "overwrite_1" ? "selected" : ""}`}
+            onClick={() => {
+              soundEngine.playDetent();
+              setChoice("overwrite_1");
+            }}
+          >
+            <strong>A. Returns 1 (Shared n)</strong>
+            Deeper calls overwrite <code className="mono">n</code> down to 1.
+          </button>
+          <button
+            className={`predict-card ${choice === "shortcircuit_1" ? "selected" : ""}`}
+            onClick={() => {
+              soundEngine.playDetent();
+              setChoice("shortcircuit_1");
+            }}
+          >
+            <strong>B. Returns 1 (Base Exit)</strong>
+            Hitting <code className="mono">return 1</code> exits everything.
+          </button>
+          <button
+            className={`predict-card ${choice === "correct_24" ? "selected" : ""}`}
+            onClick={() => {
+              soundEngine.playDetent();
+              setChoice("correct_24");
+            }}
+          >
+            <strong>C. Returns 24 (Isolated)</strong>
+            4 private frames unwind <code className="mono">1→2→6→24</code>.
+          </button>
+        </div>
+      </div>
+    </>
   );
 };

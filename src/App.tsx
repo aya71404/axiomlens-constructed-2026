@@ -1,15 +1,5 @@
 import React, { useEffect, useState } from "react";
-import {
-  Activity,
-  BookOpen,
-  Compass,
-  FlaskConical,
-  Moon,
-  Network,
-  Sun,
-  Volume2,
-  VolumeX,
-} from "lucide-react";
+import { Award, Moon, Network, Sun, Volume2, VolumeX } from "lucide-react";
 import { EmpiricalMetrics, LabAttempt, LabId } from "./data/curriculum";
 import { ImpetusLab } from "./labs/ImpetusLab";
 import { BayesLab } from "./labs/BayesLab";
@@ -23,46 +13,16 @@ import { ThemeMode } from "./utils/theme";
 
 type ViewMode = "labs" | "graph" | "telemetry";
 
-const LAB_META: {
+const PLATES: {
   id: LabId;
-  plate: string;
-  domain: string;
-  title: string;
-  subtitle: string;
+  roman: string;
+  label: string;
   defaultMisc: string;
 }[] = [
-  {
-    id: "impetus",
-    plate: "Plate I",
-    domain: "Physics",
-    title: "Orbital Release Bench",
-    subtitle: "Draw-to-predict RK4 vs. FCI impetus",
-    defaultMisc: "curvilinear-impetus",
-  },
-  {
-    id: "bayes",
-    plate: "Plate II",
-    domain: "Probability",
-    title: "Base-Rate Matrix Lab",
-    subtitle: "Eddy (1982) & custom natural frequencies",
-    defaultMisc: "base-rate-neglect",
-  },
-  {
-    id: "recursion",
-    plate: "Plate III",
-    domain: "CS · Stack",
-    title: "Call-Tree & Stack Machine",
-    subtitle: "Frames, Fib memoization & binary search",
-    defaultMisc: "shared-var-overwrite",
-  },
-  {
-    id: "gradient",
-    plate: "Plate IV",
-    domain: "ML · Optimization",
-    title: "Contour & Momentum Lab",
-    subtitle: "Custom f(x,y) AST & SGD/Mom/Adam race",
-    defaultMisc: "zero-grad-optimum",
-  },
+  { id: "impetus", roman: "I.", label: "Orbit", defaultMisc: "curvilinear-impetus" },
+  { id: "bayes", roman: "II.", label: "Bayes", defaultMisc: "base-rate-neglect" },
+  { id: "recursion", roman: "III.", label: "Stack", defaultMisc: "shared-var-overwrite" },
+  { id: "gradient", roman: "IV.", label: "Contour", defaultMisc: "zero-grad-optimum" },
 ];
 
 export default function App() {
@@ -70,6 +30,12 @@ export default function App() {
   const [activeLab, setActiveLab] = useState<LabId>("impetus");
   const [theme, setTheme] = useState<ThemeMode>("paper");
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
+  const [confidenceByLab, setConfidenceByLab] = useState<Record<LabId, number>>({
+    impetus: 80,
+    bayes: 80,
+    recursion: 75,
+    gradient: 75,
+  });
   const [attempts, setAttempts] = useState<Record<LabId, LabAttempt | undefined>>({
     impetus: undefined,
     bayes: undefined,
@@ -81,8 +47,9 @@ export default function App() {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  const currentMeta = LAB_META.find((l) => l.id === activeLab)!;
+  const currentPlate = PLATES.find((p) => p.id === activeLab)!;
   const currentAttempt = attempts[activeLab];
+  const currentConfidence = confidenceByLab[activeLab];
 
   const handlePredictCommit = (
     predictedCorrectly: boolean,
@@ -125,214 +92,148 @@ export default function App() {
     setMuted(nextMuted);
   };
 
-  const attemptedList = Object.values(attempts).filter((a): a is LabAttempt => Boolean(a));
-  const masteredCount = attemptedList.filter((a) => a.transferPassed).length;
-  const conflictsFound = attemptedList.filter((a) => !a.predictedCorrectly).length;
+  const masteredCount = Object.values(attempts).filter((a) => a?.transferPassed).length;
 
   return (
     <div className="app-shell">
+      {/* Ultra-Crisp Minimalist 54px Single-Row Header Bar */}
       <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">A</div>
-          <div>
-            <h1 className="brand-title">AxiomLens</h1>
-            <p className="brand-sub">Explorable STEM Misconception Monograph · ConstructEd 2026</p>
-          </div>
-        </div>
+        <button
+          className="brand-inline"
+          onClick={() => {
+            soundEngine.playDetent();
+            setView("labs");
+          }}
+          aria-label="AxiomLens home"
+        >
+          <span className="brand-hairline" aria-hidden="true" />
+          <h1 className="brand-wordmark">AxiomLens</h1>
+        </button>
 
-        <div className="topbar-controls">
-          <nav className="nav-pills" aria-label="Primary sections">
-            <button
-              className={`nav-pill ${view === "labs" ? "active" : ""}`}
-              onClick={() => {
-                soundEngine.playDetent();
-                setView("labs");
-              }}
-            >
-              <FlaskConical size={14} /> Instrument Labs
-            </button>
-            <button
-              className={`nav-pill ${view === "graph" ? "active" : ""}`}
-              onClick={() => {
-                soundEngine.playDetent();
-                setView("graph");
-              }}
-            >
-              <Network size={14} /> Concept Atlas
-            </button>
-            <button
-              className={`nav-pill ${view === "telemetry" ? "active" : ""}`}
-              onClick={() => {
-                soundEngine.playDetent();
-                setView("telemetry");
-              }}
-            >
-              <Activity size={14} /> Evidence &amp; Certificate
-            </button>
-          </nav>
+        <nav className="plate-segmented" aria-label="Interactive Plates">
+          {PLATES.map((plate) => {
+            const att = attempts[plate.id];
+            const isActive = view === "labs" && activeLab === plate.id;
+            return (
+              <button
+                key={plate.id}
+                className={`plate-seg-btn ${isActive ? "active" : ""}`}
+                onClick={() => {
+                  soundEngine.playDetent();
+                  setActiveLab(plate.id);
+                  setView("labs");
+                }}
+              >
+                <span className="plate-roman">{plate.roman}</span>
+                <span>{plate.label}</span>
+                {att?.transferPassed ? (
+                  <span className="seg-dot mastered" title="Mastered" />
+                ) : att && !att.predictedCorrectly ? (
+                  <span className="seg-dot conflict" title="Conflict active" />
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="header-utils">
+          <button
+            className={`util-btn ${view === "graph" ? "active" : ""}`}
+            onClick={() => {
+              soundEngine.playDetent();
+              setView((v) => (v === "graph" ? "labs" : "graph"));
+            }}
+          >
+            <Network size={14} />
+            <span>Atlas</span>
+          </button>
+
+          <button
+            className={`util-btn ${view === "telemetry" ? "active" : ""}`}
+            onClick={() => {
+              soundEngine.playDetent();
+              setView((v) => (v === "telemetry" ? "labs" : "telemetry"));
+            }}
+          >
+            <Award size={14} />
+            <span>Certificate</span>
+            {masteredCount > 0 && <span className="util-badge">{masteredCount}/4</span>}
+          </button>
 
           <span className="utility-divider" aria-hidden="true" />
 
           <button
-            className={`icon-toggle ${!muted ? "active-accent" : ""}`}
+            className={`util-btn ${!muted ? "sound-on" : ""}`}
             onClick={handleToggleMute}
-            title={muted ? "Unmute acoustic physics feedback" : "Mute acoustic physics feedback"}
-            aria-label={muted ? "Unmute audio" : "Mute audio"}
+            title={muted ? "Unmute tactile sound" : "Mute tactile sound"}
+            aria-label={muted ? "Unmute sound" : "Mute sound"}
           >
             {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-            <span>{muted ? "Muted" : "Audio"}</span>
+            <span>Sound</span>
           </button>
 
           <button
-            className="icon-toggle"
+            className="util-btn"
             onClick={handleToggleTheme}
-            title="Switch between Paper Monograph and Observatory Ink dark mode"
+            title="Toggle Ink / Paper theme"
             aria-label="Toggle theme"
           >
             {theme === "paper" ? <Moon size={14} /> : <Sun size={14} />}
-            <span>{theme === "paper" ? "Observatory Ink" : "Paper Monograph"}</span>
+            <span>{theme === "paper" ? "Ink" : "Paper"}</span>
           </button>
         </div>
       </header>
 
-      <section className="hero-strip">
-        <div>
-          <span className="hero-eyebrow">
-            <Compass size={12} /> Predict · Observe Conflict · Diagnose · Transfer
-          </span>
-          <h2>Shatter hidden STEM misconceptions before memorizing formulas.</h2>
-          <p>
-            Passive AI explanations reinforce an illusion of competence. AxiomLens asks you to{" "}
-            <strong>sketch or commit your intuition first</strong>, overlays your mental model directly onto live
-            RK4, Bayesian, Call-Stack, and custom <code className="mono">f(x,y)</code> instruments, classifies the
-            exact fallacy from published education research, and verifies conceptual change through transfer checks.
-          </p>
-        </div>
-
-        <div className="kpi-grid">
-          <div className="kpi-box">
-            <div className="kpi-label">Plates Explored</div>
-            <div className="kpi-value">{attemptedList.length} / 4</div>
-            <div className="kpi-hint">Zero API key · 100% client-side</div>
-          </div>
-          <div className="kpi-box">
-            <div className="kpi-label">Concepts Mastered</div>
-            <div className="kpi-value" style={{ color: "var(--emerald)" }}>
-              {masteredCount} / 4
-            </div>
-            <div className="kpi-hint">Verified via novel transfer</div>
-          </div>
-          <div className="kpi-box">
-            <div className="kpi-label">Conflicts Surfaced</div>
-            <div className="kpi-value" style={{ color: "var(--vermilion)" }}>
-              {conflictsFound}
-            </div>
-            <div className="kpi-hint">Published cognitive fallacies</div>
-          </div>
-          <div className="kpi-box">
-            <div className="kpi-label">Research Grounding</div>
-            <div className="kpi-value" style={{ fontSize: 14, paddingTop: 4, color: "var(--brass)" }}>
-              <BookOpen size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-              PER Verified
-            </div>
-            <div className="kpi-hint">Hestenes · Eddy · Sorva · Hake</div>
-          </div>
-        </div>
-      </section>
-
+      {/* Immediate Full-Viewport Interactive Instrument Stage */}
       {view === "labs" && (
-        <>
-          <div className="lab-tabs">
-            {LAB_META.map((lab) => {
-              const att = attempts[lab.id];
-              const status = !att ? "unexplored" : att.transferPassed ? "mastered" : "misconception";
-              const statusLabel = !att ? "Unexplored" : att.transferPassed ? "Mastered" : "In Progress";
-              return (
-                <button
-                  key={lab.id}
-                  className={`lab-tab ${activeLab === lab.id ? "active" : ""}`}
-                  onClick={() => {
-                    soundEngine.playDetent();
-                    setActiveLab(lab.id);
-                  }}
-                >
-                  <div className="lab-tab-top">
-                    <span className="domain-badge">
-                      {lab.plate} · {lab.domain}
-                    </span>
-                    <span className={`status-dot ${status}`}>{statusLabel}</span>
-                  </div>
-                  <h3 className="lab-tab-title">{lab.title}</h3>
-                  <p className="lab-tab-sub">{lab.subtitle}</p>
-                </button>
-              );
-            })}
-          </div>
+        <main className="lab-stage">
+          <section className="bench-card" aria-label={`Plate ${currentPlate.roman} ${currentPlate.label}`}>
+            {activeLab === "impetus" && (
+              <ImpetusLab
+                onPredictCommit={handlePredictCommit}
+                hasCommitted={Boolean(currentAttempt)}
+                confidence={currentConfidence}
+                theme={theme}
+              />
+            )}
+            {activeLab === "bayes" && (
+              <BayesLab
+                onPredictCommit={handlePredictCommit}
+                hasCommitted={Boolean(currentAttempt)}
+                confidence={currentConfidence}
+                theme={theme}
+              />
+            )}
+            {activeLab === "recursion" && (
+              <RecursionLab
+                onPredictCommit={handlePredictCommit}
+                hasCommitted={Boolean(currentAttempt)}
+                confidence={currentConfidence}
+                theme={theme}
+              />
+            )}
+            {activeLab === "gradient" && (
+              <GradientLab
+                onPredictCommit={handlePredictCommit}
+                hasCommitted={Boolean(currentAttempt)}
+                confidence={currentConfidence}
+                theme={theme}
+              />
+            )}
+          </section>
 
-          <main className="lab-stage">
-            <div className="panel">
-              <div className="panel-header">
-                <div>
-                  <h3 className="panel-title">
-                    {currentMeta.plate} — {currentMeta.title}
-                  </h3>
-                  <div className="panel-subtitle">{currentMeta.subtitle}</div>
-                </div>
-                <div className="step-indicator">
-                  <span className={`step-chip ${!currentAttempt ? "active" : "done"}`}>1. Predict</span>
-                  <span
-                    className={`step-chip ${
-                      currentAttempt && !currentAttempt.transferPassed
-                        ? "active"
-                        : currentAttempt?.transferPassed
-                          ? "done"
-                          : ""
-                    }`}
-                  >
-                    2. Observe
-                  </span>
-                  <span className={`step-chip ${currentAttempt?.transferPassed ? "done" : ""}`}>3. Transfer</span>
-                </div>
-              </div>
-
-              {activeLab === "impetus" && (
-                <ImpetusLab
-                  onPredictCommit={handlePredictCommit}
-                  hasCommitted={Boolean(currentAttempt)}
-                  theme={theme}
-                />
-              )}
-              {activeLab === "bayes" && (
-                <BayesLab
-                  onPredictCommit={handlePredictCommit}
-                  hasCommitted={Boolean(currentAttempt)}
-                  theme={theme}
-                />
-              )}
-              {activeLab === "recursion" && (
-                <RecursionLab
-                  onPredictCommit={handlePredictCommit}
-                  hasCommitted={Boolean(currentAttempt)}
-                  theme={theme}
-                />
-              )}
-              {activeLab === "gradient" && (
-                <GradientLab
-                  onPredictCommit={handlePredictCommit}
-                  hasCommitted={Boolean(currentAttempt)}
-                  theme={theme}
-                />
-              )}
-            </div>
-
-            <DiagnosisSocraticPanel
-              key={activeLab}
-              attempt={currentAttempt}
-              defaultMisconceptionId={currentMeta.defaultMisc}
-              onTransferPass={handleTransferPass}
-            />
-          </main>
-        </>
+          <DiagnosisSocraticPanel
+            key={activeLab}
+            labId={activeLab}
+            attempt={currentAttempt}
+            defaultMisconceptionId={currentPlate.defaultMisc}
+            confidence={currentConfidence}
+            onConfidenceChange={(val) =>
+              setConfidenceByLab((prev) => ({ ...prev, [activeLab]: val }))
+            }
+            onTransferPass={handleTransferPass}
+          />
+        </main>
       )}
 
       {view === "graph" && (
@@ -348,12 +249,9 @@ export default function App() {
 
       {view === "telemetry" && <TelemetryView attempts={attempts} theme={theme} />}
 
-      <footer className="footer-note">
-        <span>
-          AxiomLens · Built for ConstructEd 2026 (Understand &amp; Diagnose · Explain &amp; Explore · Support &amp;
-          Empower)
-        </span>
-        <span>Privacy-first: zero servers, zero tracking — all telemetry stays strictly in your browser.</span>
+      <footer className="colophon">
+        <span>AxiomLens · Deterministic Interactive STEM Monograph</span>
+        <span>100% Client-Side · Zero API Keys · Zero Tracking</span>
       </footer>
     </div>
   );
