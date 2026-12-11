@@ -153,10 +153,10 @@ function buildBrierSvgMarkup(
   isCohort = false
 ): string {
   const W = 380;
-  const H = 225;
+  const H = 236;
   const padL = 44;
-  const padR = 18;
-  const padT = 18;
+  const padR = 20;
+  const padT = 28;
   const padB = 36;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
@@ -196,22 +196,37 @@ function buildBrierSvgMarkup(
           const cy = toY(b.sumY / b.count);
           const overConf = b.sumConf / b.count > b.sumY / b.count + 12;
           const fill = overConf ? colors.vermilion : colors.emerald;
+          const labelY = cy < padT + 18 ? cy + 16 : cy - 10;
           return `<g>
             <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${Math.min(8, 4.5 + Math.sqrt(b.count)).toFixed(1)}" fill="${fill}" stroke="${colors.bg}" stroke-width="1.5"/>
-            <text x="${cx.toFixed(1)}" y="${(cy - 9).toFixed(1)}" text-anchor="middle" font-size="8.5" font-family="IBM Plex Mono, monospace" font-weight="700" fill="${colors.ink}">n=${b.count}</text>
+            <text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" font-size="8.5" font-family="IBM Plex Mono, monospace" font-weight="700" fill="${colors.ink}">n=${b.count}</text>
           </g>`;
         })
         .join("");
   } else {
-    pointsSvg = attempts
-      .map((a, idx) => {
-        const cx = toX(a.confidence);
-        const cy = toY(a.predictedCorrectly ? 100 : 0) + (a.predictedCorrectly ? 8 : -8);
+    // Group nearby points sharing the same outcome row & close confidence so labels never collide
+    const topRowCount = { n: 0 };
+    const botRowCount = { n: 0 };
+    const sorted = [...attempts].sort((a, b) => a.confidence - b.confidence);
+
+    pointsSvg = sorted
+      .map((a) => {
+        const baseCx = toX(a.confidence);
+        const rowSlot = a.predictedCorrectly ? topRowCount.n++ : botRowCount.n++;
+        const cy = a.predictedCorrectly
+          ? toY(100) + 10 + (rowSlot % 2) * 14
+          : toY(0) - 10 - (rowSlot % 2) * 14;
+        const jitterX = (rowSlot % 2 === 0 ? -3 : 3);
+        const cx = Math.max(padL + 8, Math.min(padL + plotW - 8, baseCx + jitterX));
         const fill = a.predictedCorrectly ? colors.emerald : colors.vermilion;
+        const nearRight = cx > padL + plotW - 76;
+        const anchor = nearRight ? "end" : "start";
+        const labelX = nearRight ? cx - 9 : cx + 9;
+        const labelY = cy + 3;
         return `<g>
-          <line x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${toY(a.confidence).toFixed(1)}" stroke="${fill}" stroke-opacity="0.4" stroke-dasharray="3 3" stroke-width="1.2"/>
-          <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5.5" fill="${fill}" stroke="${colors.bg}" stroke-width="1.5"/>
-          <text x="${(cx + 8).toFixed(1)}" y="${(cy + 3 + (idx % 2 === 0 ? -4 : 7)).toFixed(1)}" font-size="9" font-family="IBM Plex Mono, monospace" font-weight="600" fill="${colors.ink}">${escapeHtml(a.labId.toUpperCase())}</text>
+          <line x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${toY(a.confidence).toFixed(1)}" stroke="${fill}" stroke-opacity="0.38" stroke-dasharray="3 3" stroke-width="1.2"/>
+          <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="${fill}" stroke="${colors.bg}" stroke-width="1.5"/>
+          <text x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="${anchor}" font-size="8.5" font-family="IBM Plex Mono, monospace" font-weight="700" fill="${colors.ink}">${escapeHtml(a.labId.toUpperCase())}</text>
         </g>`;
       })
       .join("");
@@ -219,7 +234,13 @@ function buildBrierSvgMarkup(
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
     <rect width="${W}" height="${H}" rx="6" fill="${colors.bg}" />
-    <polygon points="${padL},${padT + plotH} ${padL + plotW},${padT} ${padL + plotW},${padT + plotH}" fill="${colors.vermilion}" fill-opacity="0.06"/>
+    <!-- Top Legend Strip (Outside plot area so point labels never overlap) -->
+    <line x1="${padL}" y1="14" x2="${padL + 16}" y2="14" stroke="${colors.cobalt}" stroke-width="1.8" stroke-dasharray="4 3"/>
+    <text x="${padL + 21}" y="17" font-size="8.5" font-family="IBM Plex Mono, monospace" font-weight="600" fill="${colors.cobalt}">Ideal Calibration (y = x)</text>
+    <rect x="${padL + plotW - 114}" y="9" width="8" height="8" rx="1.5" fill="${colors.vermilion}" fill-opacity="0.22" stroke="${colors.vermilion}" stroke-width="0.9"/>
+    <text x="${padL + plotW}" y="17" text-anchor="end" font-size="8.5" font-family="IBM Plex Mono, monospace" font-weight="600" fill="${colors.vermilion}">Overconfidence Zone</text>
+    <!-- Overconfidence Shaded Lower-Right Triangle -->
+    <polygon points="${padL},${padT + plotH} ${padL + plotW},${padT} ${padL + plotW},${padT + plotH}" fill="${colors.vermilion}" fill-opacity="0.065"/>
     ${[0, 25, 50, 75, 100]
       .map(
         (v) => `
@@ -231,8 +252,6 @@ function buildBrierSvgMarkup(
       )
       .join("")}
     <line x1="${padL}" y1="${padT + plotH}" x2="${padL + plotW}" y2="${padT}" stroke="${colors.cobalt}" stroke-width="1.8" stroke-dasharray="5 4"/>
-    <text x="${padL + plotW - 6}" y="${padT + 14}" text-anchor="end" font-size="9" font-family="IBM Plex Mono, monospace" font-weight="600" fill="${colors.cobalt}">Ideal Calibration (y = x)</text>
-    <text x="${padL + plotW - 6}" y="${padT + plotH - 8}" text-anchor="end" font-size="9" font-family="IBM Plex Mono, monospace" fill="${colors.vermilion}">Overconfidence Zone</text>
     <text x="${padL + plotW / 2}" y="${H - 5}" text-anchor="middle" font-size="9.5" font-family="IBM Plex Mono, monospace" font-weight="600" fill="${colors.ink}">Stated Confidence (%)</text>
     <text x="12" y="${padT + plotH / 2}" text-anchor="middle" font-size="9.5" font-family="IBM Plex Mono, monospace" font-weight="600" fill="${colors.ink}" transform="rotate(-90 12 ${padT + plotH / 2})">Empirical Alignment</text>
     ${pointsSvg || `<text x="${padL + plotW / 2}" y="${padT + plotH / 2}" text-anchor="middle" font-size="10.5" font-family="IBM Plex Mono, monospace" fill="${colors.inkMuted}">Complete a lab to plot Brier calibration</text>`}

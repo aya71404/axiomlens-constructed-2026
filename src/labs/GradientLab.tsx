@@ -207,8 +207,11 @@ export const GradientLab: React.FC<Props> = ({
   const [simTick, setSimTick] = useState<number>(0);
   const [displayStep, setDisplayStep] = useState<number>(hasCommitted ? STEPS : 0);
   const [revealed, setRevealed] = useState<boolean>(hasCommitted);
+  const lastEmittedDropRef = useRef<[number, number]>(
+    initialConfig?.drop ?? LOSS_PRESETS[0].defaultDrop
+  );
 
-  // Sync external share/session config changes
+  // Sync external share/session config changes (skip local drop echoes so multi-drop comparison persists!)
   useEffect(() => {
     if (!initialConfig) return;
     if (initialConfig.presetId !== undefined) setPresetId(initialConfig.presetId);
@@ -218,7 +221,14 @@ export const GradientLab: React.FC<Props> = ({
     }
     if (initialConfig.lr !== undefined) setLr(initialConfig.lr);
     if (initialConfig.beta !== undefined) setBeta(initialConfig.beta);
-    if (initialConfig.drop !== undefined) setDrops([initialConfig.drop]);
+    if (initialConfig.drop !== undefined) {
+      const [ix, iy] = initialConfig.drop;
+      const [lx, ly] = lastEmittedDropRef.current;
+      if (Math.abs(ix - lx) > 1e-6 || Math.abs(iy - ly) > 1e-6) {
+        lastEmittedDropRef.current = [ix, iy];
+        setDrops([[ix, iy]]);
+      }
+    }
   }, [
     initialConfig?.presetId,
     initialConfig?.formula,
@@ -231,6 +241,7 @@ export const GradientLab: React.FC<Props> = ({
   const primaryDrop = drops[drops.length - 1] ?? LOSS_PRESETS[0].defaultDrop;
 
   useEffect(() => {
+    lastEmittedDropRef.current = primaryDrop;
     onConfigChange?.({
       presetId,
       formula: activeFormula,
