@@ -86,21 +86,21 @@ export const TelemetryView: React.FC<Props> = ({ attempts }) => {
         </div>
         <div className="kpi-box">
           <div className="kpi-label">Brier Calibration</div>
-          <div className="kpi-value" style={{ color: "var(--cobalt)" }}>
+          <div className="kpi-value" style={{ color: "var(--cyan)" }}>
             {brier !== null ? brier.toFixed(3) : "—"}
           </div>
           <div className="kpi-hint">Lower is better (0.000 ideal)</div>
         </div>
         <div className="kpi-box">
           <div className="kpi-label">High-Conf Traps</div>
-          <div className="kpi-value" style={{ color: "var(--vermilion)" }}>
+          <div className="kpi-value" style={{ color: "var(--coral)" }}>
             {highConfMisc}
           </div>
           <div className="kpi-hint">Wrong predictions with &ge;70% conf</div>
         </div>
         <div className="kpi-box">
           <div className="kpi-label">Dismantled</div>
-          <div className="kpi-value" style={{ color: "var(--ink-primary)" }}>
+          <div className="kpi-value" style={{ color: "#fff" }}>
             {dismantled} / {list.filter((a) => !a.predictedCorrectly).length}
           </div>
           <div className="kpi-hint">Misconceptions resolved via transfer</div>

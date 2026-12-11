@@ -6,14 +6,18 @@ interface Props {
   hasCommitted: boolean;
 }
 
-// Smooth non-convex 1D loss surface with a flat saddle shelf around w = -0.6 and deep global basin at w = 1.65
-function lossFn(w: number): number {
-  return 0.14 * Math.pow(w, 4) - 0.16 * Math.pow(w, 3) - 0.72 * Math.pow(w, 2) - 0.35 * w + 2.15 + 0.25 * Math.sin(2.4 * w);
+// Smooth 2D non-convex loss terrain with a flat saddle shelf on left + deep global basin on right!
+function loss2D(x: number, y: number): number {
+  const basinGlobal = -2.2 * Math.exp(-((x - 1.35) ** 2 + (y - 0.25) ** 2) / 0.85);
+  const trapLocal = -0.85 * Math.exp(-((x + 1.05) ** 2 + (y + 0.35) ** 2) / 0.55);
+  const ridge = 0.55 * Math.exp(-((x - 0.15) ** 2) / 0.18 - ((y + 0.1) ** 2) / 1.8);
+  const bowl = 0.22 * (x * x + y * y) + 2.6;
+  return bowl + basinGlobal + trapLocal + ridge;
 }
 
-function gradFn(w: number): number {
-  const eps = 1e-4;
-  return (lossFn(w + eps) - lossFn(w - eps)) / (2 * eps);
+function grad2D(x: number, y: number): [number, number] {
+  const e = 1e-4;
+  return [(loss2D(x + e, y) - loss2D(x - e, y)) / (2 * e), (loss2D(x, y + e) - loss2D(x, y - e)) / (2 * e)];
 }
 
 type GradChoice = "overshoot_faster" | "vanilla_global" | "momentum_escapes";
@@ -22,9 +26,19 @@ export const GradientLab: React.FC<Props> = ({ onPredictCommit, hasCommitted }) 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [choice, setChoice] = useState<GradChoice | null>(null);
   const [confidence, setConfidence] = useState<number>(75);
-  const [lr, setLr] = useState<number>(0.12);
+  const [lr, setLr] = useState<number>(0.18);
   const [beta, setBeta] = useState<number>(0.88);
+  const [startPt, setStartPt] = useState<[number, number]>([-1.75, -0.45]);
   const [simTick, setSimTick] = useState<number>(0);
+
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!hasCommitted) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 4.8 - 2.4;
+    const ny = ((e.clientY - rect.top) / rect.height) * 3.0 - 1.5;
+    setStartPt([nx, ny]);
+    setSimTick((t) => t + 1);
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -32,181 +46,196 @@ export const GradientLab: React.FC<Props> = ({ onPredictCommit, hasCommitted }) 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const W = canvas.width;
-    const H = canvas.height;
-    const wMin = -2.4;
-    const wMax = 2.6;
-    const yMin = 0.0;
-    const yMax = 4.2;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = 580;
+    const H = 320;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const toX = (w: number) => ((w - wMin) / (wMax - wMin)) * (W - 56) + 28;
-    const toY = (l: number) => H - 30 - ((Math.min(yMax, Math.max(yMin, l)) - yMin) / (yMax - yMin)) * (H - 56);
+    const toPx = (x: number, y: number): [number, number] => [((x + 2.4) / 4.8) * W, ((y + 1.5) / 3.0) * H];
 
-    // Precompute Vanilla SGD vs Momentum SGD trajectories from w0 = -1.95
-    const steps = 42;
-    const vanPath: number[] = [-1.95];
-    const momPath: number[] = [-1.95];
+    // Pre-render rich 2D topographic contour heatmap into offscreen image once per param
+    const bgCanvas = document.createElement("canvas");
+    bgCanvas.width = W;
+    bgCanvas.height = H;
+    const bctx = bgCanvas.getContext("2d")!;
+    const img = bctx.createImageData(W, H);
+    for (let py = 0; py < H; py++) {
+      const wy = (py / H) * 3.0 - 1.5;
+      for (let px = 0; px < W; px++) {
+        const wx = (px / W) * 4.8 - 2.4;
+        const v = loss2D(wx, wy);
+        // Normalized 0..1 height
+        const t = Math.max(0, Math.min(1, (v - 0.7) / 3.4));
+        // Iso-contour rings!
+        const contour = Math.abs((v * 5.2) % 1.0 - 0.5) < 0.04 ? 1 : 0;
+        const idx = (py * W + px) * 4;
+        // Deep oceanic indigo -> teal -> luminous amber peaks
+        const r = Math.round(8 + t * 54 + contour * 26);
+        const g = Math.round(16 + (1 - Math.abs(t - 0.45)) * 42 + contour * 34);
+        const b = Math.round(36 + (1 - t) * 58 + contour * 42);
+        img.data[idx] = Math.min(255, r);
+        img.data[idx + 1] = Math.min(255, g);
+        img.data[idx + 2] = Math.min(255, b);
+        img.data[idx + 3] = 255;
+      }
+    }
+    bctx.putImageData(img, 0, 0);
 
-    let wv = -1.95;
-    let wm = -1.95;
-    let vel = 0;
+    // Precompute Vanilla SGD vs Momentum SGD trajectories
+    const steps = 60;
+    const van: [number, number][] = [[startPt[0], startPt[1]]];
+    const mom: [number, number][] = [[startPt[0], startPt[1]]];
+    let vx = startPt[0], vy = startPt[1];
+    let mx = startPt[0], my = startPt[1];
+    let mvx = 0, mvy = 0;
 
     for (let i = 0; i < steps; i++) {
-      const gv = gradFn(wv);
-      wv = Math.max(wMin, Math.min(wMax, wv - lr * gv));
-      vanPath.push(wv);
+      const [gvx, gvy] = grad2D(vx, vy);
+      vx = Math.max(-2.35, Math.min(2.35, vx - lr * gvx));
+      vy = Math.max(-1.45, Math.min(1.45, vy - lr * gvy));
+      van.push([vx, vy]);
 
-      const gm = gradFn(wm);
-      vel = beta * vel - lr * gm;
-      wm = Math.max(wMin, Math.min(wMax, wm + vel));
-      momPath.push(wm);
+      const [gmx, gmy] = grad2D(mx, my);
+      mvx = beta * mvx - lr * gmx;
+      mvy = beta * mvy - lr * gmy;
+      mx = Math.max(-2.35, Math.min(2.35, mx + mvx));
+      my = Math.max(-1.45, Math.min(1.45, my + mvy));
+      mom.push([mx, my]);
     }
 
-    let frame = hasCommitted ? 1 : 0;
+    let k = hasCommitted ? 1 : 0;
     let animId = 0;
 
-    const draw = (k: number) => {
-      ctx.clearRect(0, 0, W, H);
+    const draw = () => {
+      ctx.drawImage(bgCanvas, 0, 0, W, H);
 
-      // Grid
-      ctx.strokeStyle = "rgba(20,25,35,0.05)";
-      ctx.lineWidth = 1;
-      for (let x = 28; x < W; x += 40) {
-        ctx.beginPath();
-        ctx.moveTo(x, 12);
-        ctx.lineTo(x, H - 28);
-        ctx.stroke();
-      }
+      // Annotate landscape topology
+      const [lx, ly] = toPx(-1.05, -0.35);
+      const [gx, gy] = toPx(1.35, 0.25);
+      const [sx, sy] = toPx(startPt[0], startPt[1]);
 
-      // Draw loss landscape
-      ctx.strokeStyle = "#141923";
-      ctx.lineWidth = 2.5;
+      ctx.font = "700 10.5px 'JetBrains Mono', monospace";
+      ctx.fillStyle = "rgba(251, 191, 36, 0.9)";
+      ctx.fillText("LOCAL TRAP", lx - 32, ly + 26);
+      ctx.fillStyle = "#34d399";
+      ctx.fillText("GLOBAL BASIN ★", gx - 42, gy + 26);
+
+      ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      for (let i = 0; i <= 200; i++) {
-        const w = wMin + (i / 200) * (wMax - wMin);
-        const x = toX(w);
-        const y = toY(lossFn(w));
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-
-      // Label regions
-      ctx.font = "600 11px 'JetBrains Mono', monospace";
-      ctx.fillStyle = "#64748b";
-      ctx.fillText("LOCAL TRAP / SADDLE", toX(-1.35), toY(lossFn(-0.85)) - 14);
-      ctx.fillStyle = "#059669";
-      ctx.fillText("GLOBAL BASIN", toX(1.2), toY(lossFn(1.68)) + 20);
-
-      // Start marker
-      ctx.fillStyle = "#475569";
-      ctx.beginPath();
-      ctx.arc(toX(-1.95), toY(lossFn(-1.95)), 5, 0, Math.PI * 2);
+      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillText("START", toX(-2.15), toY(lossFn(-1.95)) - 12);
+      ctx.fillText("DROP", sx - 14, sy - 10);
 
       if (!hasCommitted) return;
 
       const idx = Math.min(steps, k);
 
-      // Vanilla SGD trail (vermilion)
-      ctx.strokeStyle = "rgba(225, 29, 72, 0.7)";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([4, 4]);
+      // Vanilla SGD glowing coral path
+      ctx.save();
+      ctx.shadowColor = "#fb7185";
+      ctx.shadowBlur = 10;
+      ctx.strokeStyle = "#fb7185";
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([5, 4]);
       ctx.beginPath();
       for (let i = 0; i <= idx; i++) {
-        const x = toX(vanPath[i]);
-        const y = toY(lossFn(vanPath[i]));
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        const [px, py] = toPx(van[i][0], van[i][1]);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
       }
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.restore();
 
-      // Momentum trail (cobalt)
-      ctx.strokeStyle = "#1d4ed8";
-      ctx.lineWidth = 3;
+      // Momentum SGD glowing cyan path
+      ctx.save();
+      ctx.shadowColor = "#38bdf8";
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
       for (let i = 0; i <= idx; i++) {
-        const x = toX(momPath[i]);
-        const y = toY(lossFn(momPath[i]));
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        const [px, py] = toPx(mom[i][0], mom[i][1]);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
       }
       ctx.stroke();
+      ctx.restore();
 
-      // Current balls
-      const vx = toX(vanPath[idx]);
-      const vy = toY(lossFn(vanPath[idx]));
-      ctx.fillStyle = "#e11d48";
+      // Current orbs
+      const [vpx, vpy] = toPx(van[idx][0], van[idx][1]);
+      ctx.fillStyle = "#fb7185";
       ctx.beginPath();
-      ctx.arc(vx, vy, 7.5, 0, Math.PI * 2);
+      ctx.arc(vpx, vpy, 7, 0, Math.PI * 2);
       ctx.fill();
 
-      const mx = toX(momPath[idx]);
-      const my = toY(lossFn(momPath[idx]));
-      ctx.fillStyle = "#1d4ed8";
+      const [mpx, mpy] = toPx(mom[idx][0], mom[idx][1]);
+      ctx.save();
+      ctx.shadowColor = "#38bdf8";
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = "#e0f2fe";
       ctx.beginPath();
-      ctx.arc(mx, my, 8.5, 0, Math.PI * 2);
+      ctx.arc(mpx, mpy, 8, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
 
-      // Live readout box
-      ctx.fillStyle = "#141923";
-      ctx.font = "600 11.5px 'JetBrains Mono', monospace";
-      ctx.fillText(`Step ${idx}/${steps} | Vanilla Loss=${lossFn(vanPath[idx]).toFixed(2)} | Momentum Loss=${lossFn(momPath[idx]).toFixed(2)}`, 28, 22);
-    };
+      // Top HUD loss bar
+      ctx.fillStyle = "rgba(7, 11, 20, 0.82)";
+      ctx.fillRect(10, 10, 390, 26);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "600 11px 'JetBrains Mono', monospace";
+      ctx.fillText(
+        `Step ${idx}/${steps} | Vanilla L=${loss2D(van[idx][0], van[idx][1]).toFixed(2)} | Momentum L=${loss2D(mom[idx][0], mom[idx][1]).toFixed(2)}`,
+        18,
+        27
+      );
 
-    const loop = () => {
-      draw(frame);
-      if (hasCommitted && frame < steps) {
-        frame += 1;
-        animId = requestAnimationFrame(loop);
+      if (k < steps) {
+        k += 1;
+        animId = requestAnimationFrame(draw);
       }
     };
 
-    loop();
+    draw();
     return () => cancelAnimationFrame(animId);
-  }, [hasCommitted, lr, beta, simTick]);
+  }, [hasCommitted, lr, beta, startPt, simTick]);
 
   const handleCommit = () => {
     if (!choice) return;
     setSimTick((t) => t + 1);
     const correct = choice === "momentum_escapes";
     const miscId =
-      choice === "overshoot_faster"
-        ? "bigger-lr-faster"
-        : choice === "vanilla_global"
-          ? "zero-grad-optimum"
-          : null;
+      choice === "overshoot_faster" ? "bigger-lr-faster" : choice === "vanilla_global" ? "zero-grad-optimum" : null;
     onPredictCommit(correct, confidence, miscId);
   };
 
   return (
     <div>
-      <div className="canvas-frame">
-        <canvas ref={canvasRef} width={540} height={290} />
+      <div className="canvas-frame" style={{ cursor: hasCommitted ? "crosshair" : "default" }}>
+        {hasCommitted && <span className="canvas-hud-pill" style={{ top: "auto", bottom: 10 }}>CLICK ANYWHERE ON 2D TERRAIN TO DROP OPTIMIZERS</span>}
+        <canvas ref={canvasRef} onClick={handleCanvasClick} style={{ aspectRatio: "580 / 320" }} />
       </div>
 
       <div className="legend-bar">
         <span className="legend-item">
-          <span className="swatch" style={{ background: "#e11d48" }} /> Vanilla Gradient Descent
+          <span className="swatch" style={{ background: "#fb7185", boxShadow: "0 0 8px #fb7185" }} /> Vanilla SGD
         </span>
         <span className="legend-item">
-          <span className="swatch" style={{ background: "#1d4ed8" }} /> Momentum SGD (β = {beta})
+          <span className="swatch" style={{ background: "#38bdf8", boxShadow: "0 0 8px #38bdf8" }} /> Momentum SGD (β = {beta})
         </span>
       </div>
 
       {hasCommitted && (
-        <div className="slider-block" style={{ background: "#fff" }}>
-          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8, color: "var(--cobalt)" }}>
-            Counterfactual Optimizer Controls (Try cranking LR &gt; 0.70 to see divergence!):
+        <div className="slider-block" style={{ borderColor: "rgba(56, 189, 248, 0.35)" }}>
+          <div style={{ fontWeight: 700, fontSize: 12, fontFamily: "var(--font-mono)", marginBottom: 8, color: "var(--cyan)" }}>
+            LIVE OPTIMIZER CONTROLS (CRANK η &gt; 0.85 TO TRIGGER EXPLOSIVE OSCILLATION!):
           </div>
           <div className="slider-row">
             <span>Learning Rate (η)</span>
             <span className="mono">{lr.toFixed(2)}</span>
           </div>
-          <input type="range" min={0.02} max={0.95} step={0.02} value={lr} onChange={(e) => { setLr(Number(e.target.value)); setSimTick((t) => t + 1); }} />
-
+          <input type="range" min={0.04} max={1.15} step={0.02} value={lr} onChange={(e) => { setLr(Number(e.target.value)); setSimTick((t) => t + 1); }} />
           <div className="slider-row" style={{ marginTop: 8 }}>
             <span>Momentum (β)</span>
             <span className="mono">{beta.toFixed(2)}</span>
@@ -216,27 +245,15 @@ export const GradientLab: React.FC<Props> = ({ onPredictCommit, hasCommitted }) 
       )}
 
       <div style={{ marginTop: 14 }}>
-        <strong style={{ fontSize: 14 }}>
-          Predict what happens when we release Vanilla Gradient Descent vs Momentum SGD on this non-convex landscape from START (η = 0.12):
-        </strong>
         <div className="choice-list">
-          <button
-            className={`choice-btn ${choice === "vanilla_global" ? "selected" : ""}`}
-            onClick={() => setChoice("vanilla_global")}
-          >
-            <strong>A. Both reach the global basin</strong> — Whenever gradient reaches zero, gradient descent has found the global minimum.
+          <button className={`choice-btn ${choice === "vanilla_global" ? "selected" : ""}`} onClick={() => setChoice("vanilla_global")}>
+            <strong>A. Both find the Global Basin</strong> — Once gradient hits zero, gradient descent has found the global minimum.
           </button>
-          <button
-            className={`choice-btn ${choice === "overshoot_faster" ? "selected" : ""}`}
-            onClick={() => setChoice("overshoot_faster")}
-          >
-            <strong>B. Just cranking learning rate higher always converges faster</strong> — Momentum isn&apos;t needed if step size is huge.
+          <button className={`choice-btn ${choice === "overshoot_faster" ? "selected" : ""}`} onClick={() => setChoice("overshoot_faster")}>
+            <strong>B. Higher learning rate always converges faster</strong> — Huge step size beats momentum without instability.
           </button>
-          <button
-            className={`choice-btn ${choice === "momentum_escapes" ? "selected" : ""}`}
-            onClick={() => setChoice("momentum_escapes")}
-          >
-            <strong>C. Vanilla stalls in the local trap; Momentum carries inertia over the ridge into the global basin</strong>.
+          <button className={`choice-btn ${choice === "momentum_escapes" ? "selected" : ""}`} onClick={() => setChoice("momentum_escapes")}>
+            <strong>C. Vanilla stalls inside the Local Trap; Momentum surfs over the ridge into the Global Basin</strong>.
           </button>
         </div>
 
@@ -250,11 +267,11 @@ export const GradientLab: React.FC<Props> = ({ onPredictCommit, hasCommitted }) 
 
         <div style={{ display: "flex", gap: 10 }}>
           <button className="btn btn-primary" disabled={!choice} onClick={handleCommit}>
-            <Play size={16} /> {hasCommitted ? "Re-run Prediction" : "Release Optimizers"}
+            <Play size={16} /> {hasCommitted ? "Re-run Prediction" : "Drop Both Optimizers"}
           </button>
           {hasCommitted && (
             <button className="btn btn-secondary" onClick={() => setSimTick((t) => t + 1)}>
-              <RotateCcw size={15} /> Replay
+              <RotateCcw size={15} /> Replay Race
             </button>
           )}
         </div>

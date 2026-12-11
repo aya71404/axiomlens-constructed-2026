@@ -197,8 +197,9 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted })
                   style={{
                     padding: "4px 10px",
                     borderRadius: 8,
-                    background: "var(--bg-paper)",
-                    border: "1px solid var(--border-strong)",
+                    background: "rgba(56, 189, 248, 0.16)",
+                    border: "1px solid rgba(56, 189, 248, 0.35)",
+                    color: "var(--cyan)",
                     fontWeight: 700,
                     fontSize: 13,
                   }}
@@ -211,9 +212,10 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted })
           <div
             style={{
               marginTop: 10,
-              padding: "10px 12px",
+              padding: "11px 13px",
               borderRadius: 10,
-              background: "var(--cobalt-soft)",
+              background: "rgba(56, 189, 248, 0.14)",
+              border: "1px solid rgba(56, 189, 248, 0.3)",
               fontSize: 13,
               display: "flex",
               justifyContent: "space-between",
@@ -221,13 +223,13 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted })
             }}
           >
             <span>{snap.caption}</span>
-            <strong className="mono" style={{ whiteSpace: "nowrap", color: "var(--cobalt)" }}>
+            <strong className="mono" style={{ whiteSpace: "nowrap", color: "var(--cyan)" }}>
               {snap.outputSoFar}
             </strong>
           </div>
         </div>
       ) : (
-        <div style={{ padding: "20px 14px", background: "var(--bg-subtle)", borderRadius: 12, marginBottom: 12, fontSize: 13.5 }}>
+        <div style={{ padding: "20px 14px", background: "rgba(7, 11, 20, 0.65)", border: "1px solid var(--border)", borderRadius: 12, marginBottom: 12, fontSize: 13.5, color: "var(--ink-soft)" }}>
           Commit your mental model of `sumUp(4)` below to unlock the interactive Call-Stack Frame Time Machine.
         </div>
       )}
