@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Play, RotateCcw, Timer } from "lucide-react";
+import { Check, Compass, Link2, Play, RotateCcw, Timer } from "lucide-react";
 import { EmpiricalMetrics } from "../data/curriculum";
+import { ImpetusShareConfig, SharePayload } from "../utils/shareCodec";
 import { soundEngine } from "../utils/soundEngine";
 import { CANVAS_PALETTES, ThemeMode } from "../utils/theme";
 
@@ -14,6 +15,11 @@ interface Props {
   hasCommitted: boolean;
   confidence: number;
   theme: ThemeMode;
+  initialConfig?: Partial<ImpetusShareConfig>;
+  onConfigChange?: (cfg: ImpetusShareConfig) => void;
+  onShareProblem?: (payload: SharePayload) => void;
+  shareCopied?: boolean;
+  hotkeySignal?: { kind: "run" | "reset"; seq: number } | null;
 }
 
 interface Pt {
@@ -39,57 +45,112 @@ interface RK4State {
   y: number;
   vx: number;
   vy: number;
+  energyDrift: number;
+}
+
+interface Spark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  size: number;
+  bright: boolean;
 }
 
 const W = 780;
 const H = 440;
-const CX = 216;
-const CY = 266;
+const CX = 348;
+const CY = 222;
+const COMPASS_OFFSET = 22;
+
+function releaseFrame(releaseDeg: number, radius: number) {
+  // 0° = 12 o'clock (top), increasing clockwise
+  const theta = ((releaseDeg - 90) * Math.PI) / 180;
+  const rHat = { x: Math.cos(theta), y: Math.sin(theta) };
+  // Clockwise orbit tangent
+  const tHat = { x: -Math.sin(theta), y: Math.cos(theta) };
+  const inHat = { x: -rHat.x, y: -rHat.y };
+  const rx = CX + rHat.x * radius;
+  const ry = CY + rHat.y * radius;
+  const hx = CX + rHat.x * (radius + COMPASS_OFFSET);
+  const hy = CY + rHat.y * (radius + COMPASS_OFFSET);
+  return { theta, rHat, tHat, inHat, rx, ry, hx, hy };
+}
+
+/** Distance from (ox, oy) along unit direction (dx, dy) to padded canvas border. */
+function rayToBounds(ox: number, oy: number, dx: number, dy: number, pad = 28): number {
+  let minT = 560;
+  if (Math.abs(dx) > 1e-6) {
+    const t = dx > 0 ? (W - pad - ox) / dx : (pad - ox) / dx;
+    if (t > 0 && t < minT) minT = t;
+  }
+  if (Math.abs(dy) > 1e-6) {
+    const t = dy > 0 ? (H - pad - oy) / dy : (pad - oy) / dy;
+    if (t > 0 && t < minT) minT = t;
+  }
+  return Math.max(90, minT);
+}
 
 /** Real 4th-Order Runge-Kutta integrator for tethered centripetal orbit and free Newtonian flight (F_net = 0). */
-function stepRK4(state: RK4State, dt: number, tethered: boolean, cx: number, cy: number, radius: number): RK4State {
-  const accel = (s: RK4State): [number, number] => {
+function stepRK4(
+  state: RK4State,
+  dt: number,
+  tethered: boolean,
+  cx: number,
+  cy: number,
+  radius: number,
+  e0: number
+): RK4State {
+  const accel = (x: number, y: number, vx: number, vy: number): [number, number] => {
     if (!tethered) return [0, 0];
-    const dx = s.x - cx;
-    const dy = s.y - cy;
+    const dx = x - cx;
+    const dy = y - cy;
     const r = Math.hypot(dx, dy) || 1;
-    const speedSq = s.vx * s.vx + s.vy * s.vy;
+    const speedSq = vx * vx + vy * vy;
     const radialErr = r - radius;
-    const vr = (s.vx * dx + s.vy * dy) / r;
+    const vr = (vx * dx + vy * dy) / r;
     const aMag = speedSq / r + 14.0 * radialErr + 4.5 * vr;
     return [-(dx / r) * aMag, -(dy / r) * aMag];
   };
 
-  const deriv = (s: RK4State): RK4State => {
-    const [ax, ay] = accel(s);
-    return { x: s.vx, y: s.vy, vx: ax, vy: ay };
+  const deriv = (x: number, y: number, vx: number, vy: number) => {
+    const [ax, ay] = accel(x, y, vx, vy);
+    return { dx: vx, dy: vy, dvx: ax, dvy: ay };
   };
 
-  const k1 = deriv(state);
-  const k2 = deriv({
-    x: state.x + 0.5 * dt * k1.x,
-    y: state.y + 0.5 * dt * k1.y,
-    vx: state.vx + 0.5 * dt * k1.vx,
-    vy: state.vy + 0.5 * dt * k1.vy,
-  });
-  const k3 = deriv({
-    x: state.x + 0.5 * dt * k2.x,
-    y: state.y + 0.5 * dt * k2.y,
-    vx: state.vx + 0.5 * dt * k2.vx,
-    vy: state.vy + 0.5 * dt * k2.vy,
-  });
-  const k4 = deriv({
-    x: state.x + dt * k3.x,
-    y: state.y + dt * k3.y,
-    vx: state.vx + dt * k3.vx,
-    vy: state.vy + dt * k3.vy,
-  });
+  const k1 = deriv(state.x, state.y, state.vx, state.vy);
+  const k2 = deriv(
+    state.x + 0.5 * dt * k1.dx,
+    state.y + 0.5 * dt * k1.dy,
+    state.vx + 0.5 * dt * k1.dvx,
+    state.vy + 0.5 * dt * k1.dvy
+  );
+  const k3 = deriv(
+    state.x + 0.5 * dt * k2.dx,
+    state.y + 0.5 * dt * k2.dy,
+    state.vx + 0.5 * dt * k2.dvx,
+    state.vy + 0.5 * dt * k2.dvy
+  );
+  const k4 = deriv(
+    state.x + dt * k3.dx,
+    state.y + dt * k3.dy,
+    state.vx + dt * k3.dvx,
+    state.vy + dt * k3.dvy
+  );
+
+  const nx = state.x + (dt / 6) * (k1.dx + 2 * k2.dx + 2 * k3.dx + k4.dx);
+  const ny = state.y + (dt / 6) * (k1.dy + 2 * k2.dy + 2 * k3.dy + k4.dy);
+  const nvx = state.vx + (dt / 6) * (k1.dvx + 2 * k2.dvx + 2 * k3.dvx + k4.dvx);
+  const nvy = state.vy + (dt / 6) * (k1.dvy + 2 * k2.dvy + 2 * k3.dvy + k4.dvy);
+  const eNow = 0.5 * (nvx * nvx + nvy * nvy);
 
   return {
-    x: state.x + (dt / 6) * (k1.x + 2 * k2.x + 2 * k3.x + k4.x),
-    y: state.y + (dt / 6) * (k1.y + 2 * k2.y + 2 * k3.y + k4.y),
-    vx: state.vx + (dt / 6) * (k1.vx + 2 * k2.vx + 2 * k3.vx + k4.vx),
-    vy: state.vy + (dt / 6) * (k1.vy + 2 * k2.vy + 2 * k3.vy + k4.vy),
+    x: nx,
+    y: ny,
+    vx: nvx,
+    vy: nvy,
+    energyDrift: Math.abs(eNow - e0) / Math.max(1e-9, e0),
   };
 }
 
@@ -119,60 +180,84 @@ function resamplePolyline(pts: Pt[], count: number): { samples: Pt[]; totalLen: 
   return { samples, totalLen };
 }
 
-function analyzeSketch(rawPts: Pt[], rx: number, ry: number, radius: number): DivergenceAnalysis | null {
+function analyzeSketch(
+  rawPts: Pt[],
+  releaseDeg: number,
+  radius: number
+): DivergenceAnalysis | null {
   if (rawPts.length < 3) return null;
   const M = 44;
   const { samples: drawn, totalLen } = resamplePolyline(rawPts, M);
-  if (drawn.length < M || totalLen < 28) return null;
+  if (drawn.length < M || totalLen < 26) return null;
 
-  const compareLen = Math.min(totalLen, W - rx - 34);
+  const { rx, ry, tHat, inHat } = releaseFrame(releaseDeg, radius);
+  const rayMax = rayToBounds(rx, ry, tHat.x, tHat.y, 26);
+  const compareLen = Math.min(totalLen, rayMax);
+
   const sampledTrue: Pt[] = [];
   let sumSq = 0;
   let maxPx = 0;
-  let sumDy = 0;
+  let sumInward = 0;
 
   for (let i = 0; i < M; i++) {
     const frac = i / (M - 1);
-    const tx = rx + frac * compareLen;
-    const ty = ry;
+    const tx = rx + tHat.x * (frac * compareLen);
+    const ty = ry + tHat.y * (frac * compareLen);
     sampledTrue.push({ x: tx, y: ty });
     const d = Math.hypot(drawn[i].x - tx, drawn[i].y - ty);
     sumSq += d * d;
     if (d > maxPx) maxPx = d;
-    sumDy += drawn[i].y - ry;
+    const dx = drawn[i].x - rx;
+    const dy = drawn[i].y - ry;
+    sumInward += dx * inHat.x + dy * inHat.y;
   }
 
   const rmsPx = Math.sqrt(sumSq / M);
   const errorPct = Math.min(150, (rmsPx / radius) * 100);
-  const meanDy = sumDy / M;
+  const meanInward = sumInward / M;
 
-  const pStart = drawn[0];
-  const pEarly = drawn[Math.min(M - 1, 10)];
-  const pMid = drawn[Math.floor(M / 2)];
-  const pEnd = drawn[M - 1];
+  const toLocal = (p: Pt) => {
+    const dx = p.x - rx;
+    const dy = p.y - ry;
+    return {
+      u: dx * tHat.x + dy * tHat.y, // forward along tangent
+      w: dx * inHat.x + dy * inHat.y, // inward toward pivot (+ = curving inward, - = flinging outward)
+    };
+  };
 
-  const exitDeg = (Math.atan2(pEarly.y - pStart.y, pEarly.x - pStart.x) * 180) / Math.PI;
-  const endDy = pEnd.y - ry;
-  const midDy = pMid.y - ry;
+  const pStart = toLocal(drawn[0]);
+  const pEarly = toLocal(drawn[Math.min(M - 1, 10)]);
+  const pMid = toLocal(drawn[Math.floor(M / 2)]);
+  const pEnd = toLocal(drawn[M - 1]);
 
-  const goesForward = pEnd.x - rx > radius * 0.3;
+  const exitDeg = (Math.atan2(pEarly.w - pStart.w, pEarly.u - pStart.u) * 180) / Math.PI;
+  const endInward = pEnd.w;
+  const midInward = pMid.w;
+
+  const goesForward = pEnd.u > radius * 0.28;
   const aligned =
-    goesForward && rmsPx / radius <= 0.19 && Math.abs(exitDeg) <= 15 && Math.abs(meanDy / radius) <= 0.13;
+    goesForward &&
+    rmsPx / radius <= 0.19 &&
+    Math.abs(exitDeg) <= 15 &&
+    Math.abs(meanInward / radius) <= 0.13;
 
   let archetypeLabel = "Newtonian Alignment";
   let misconceptionId: string | null = null;
 
   if (!aligned) {
-    if (meanDy < -0.18 * radius || exitDeg < -26) {
+    if (meanInward < -0.18 * radius || exitDeg < -26) {
       archetypeLabel = "Centrifugal Radial Fling";
       misconceptionId = "radial-flinging";
-    } else if (exitDeg > 46 && pEnd.x - rx < radius * 0.9) {
+    } else if (exitDeg > 46 && pEnd.u < radius * 0.9) {
       archetypeLabel = "Straight-Down Reset";
       misconceptionId = "straight-down-drop";
-    } else if (endDy > 0.55 * radius || (endDy > 0.25 * radius && endDy > midDy * 1.9)) {
+    } else if (
+      endInward > 0.55 * radius ||
+      (endInward > 0.25 * radius && endInward > midInward * 1.9)
+    ) {
       archetypeLabel = "Medieval Impetus Carry-Over";
       misconceptionId = "curvilinear-impetus";
-    } else if (meanDy > 0.09 * radius || endDy > 0.17 * radius) {
+    } else if (meanInward > 0.09 * radius || endInward > 0.17 * radius) {
       archetypeLabel = "Curved Momentum Decay";
       misconceptionId = "curvilinear-impetus";
     } else {
@@ -197,51 +282,97 @@ function analyzeSketch(rawPts: Pt[], rx: number, ry: number, radius: number): Di
 
 function buildArchetypeSketch(
   kind: "impetus" | "decay" | "tangent" | "radial" | "drop",
-  cx: number,
-  cy: number,
+  releaseDeg: number,
   radius: number
 ): Pt[] {
-  const rx = cx;
-  const ry = cy - radius;
+  const { theta, rx, ry, tHat, inHat, rHat } = releaseFrame(releaseDeg, radius);
+  const rayMax = Math.min(270, rayToBounds(rx, ry, tHat.x, tHat.y, 30));
   const pts: Pt[] = [];
   const N = 40;
+  const clamp = (x: number, y: number): Pt => ({
+    x: Math.max(18, Math.min(W - 18, x)),
+    y: Math.max(18, Math.min(H - 18, y)),
+  });
+
   for (let i = 0; i <= N; i++) {
     const s = i / N;
     if (kind === "tangent") {
-      pts.push({ x: rx + s * 440, y: ry });
+      pts.push(clamp(rx + tHat.x * (s * rayMax), ry + tHat.y * (s * rayMax)));
     } else if (kind === "impetus") {
-      const a = -Math.PI / 2 + s * 1.52;
-      const rGrow = radius + s * 135;
-      pts.push({ x: cx + Math.cos(a) * rGrow, y: cy + Math.sin(a) * rGrow });
+      const a = theta + s * 1.48;
+      const rGrow = radius + s * Math.min(110, radius * 0.92);
+      pts.push(clamp(CX + Math.cos(a) * rGrow, CY + Math.sin(a) * rGrow));
     } else if (kind === "decay") {
-      const x = rx + s * 420;
-      const y = ry + 84 * (1 - Math.exp(-2.8 * s)) * s;
-      pts.push({ x, y });
+      const u = s * rayMax;
+      const w = Math.min(78, radius * 0.72) * (1 - Math.exp(-2.8 * s)) * s;
+      pts.push(clamp(rx + tHat.x * u + inHat.x * w, ry + tHat.y * u + inHat.y * w));
     } else if (kind === "radial") {
-      pts.push({ x: rx + s * 46, y: Math.max(24, ry - s * 104) });
+      const outLen = Math.min(96, rayToBounds(rx, ry, rHat.x, rHat.y, 26));
+      pts.push(
+        clamp(rx + rHat.x * (s * outLen) + tHat.x * (s * 24), ry + rHat.y * (s * outLen) + tHat.y * (s * 24))
+      );
     } else {
-      pts.push({ x: rx + s * 28, y: ry + s * 195 });
+      const dropLen = Math.min(148, radius * 1.35);
+      pts.push(
+        clamp(rx + inHat.x * (s * dropLen) + tHat.x * (s * 22), ry + inHat.y * (s * dropLen) + tHat.y * (s * 22))
+      );
     }
   }
   return pts;
 }
 
-export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, confidence, theme }) => {
+function formatSciDrift(v: number): string {
+  if (!Number.isFinite(v) || v < 1e-13) return "<1e-13";
+  return v.toExponential(1);
+}
+
+export const ImpetusLab: React.FC<Props> = ({
+  onPredictCommit,
+  hasCommitted,
+  confidence,
+  theme,
+  initialConfig,
+  onConfigChange,
+  onShareProblem,
+  shareCopied,
+  hotkeySignal,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [radius, setRadius] = useState<number>(126);
-  const [speedMul, setSpeedMul] = useState<number>(1.0);
+  const [radius, setRadius] = useState<number>(() => initialConfig?.radius ?? 108);
+  const [speedMul, setSpeedMul] = useState<number>(() => initialConfig?.speedMul ?? 1.0);
+  const [releaseDeg, setReleaseDeg] = useState<number>(() => initialConfig?.releaseDeg ?? 0);
+  const [showVectors, setShowVectors] = useState<boolean>(() => initialConfig?.showVectors ?? true);
   const [slowMo, setSlowMo] = useState<boolean>(false);
 
   const [sketchPts, setSketchPts] = useState<Pt[]>([]);
   const [isDrawing, setIsDrawing] = useState<boolean>(false);
+  const [draggingGate, setDraggingGate] = useState<boolean>(false);
+  const [hoverGate, setHoverGate] = useState<boolean>(false);
   const [running, setRunning] = useState<boolean>(false);
   const [simKey, setSimKey] = useState<number>(0);
   const [revealed, setRevealed] = useState<boolean>(false);
+  const lastDetentSectorRef = useRef<number>(Math.round((initialConfig?.releaseDeg ?? 0) / 15));
 
-  const rx = CX;
-  const ry = CY - radius;
+  // Sync external config updates (e.g. URL hash change)
+  useEffect(() => {
+    if (!initialConfig) return;
+    if (initialConfig.radius !== undefined) setRadius(initialConfig.radius);
+    if (initialConfig.speedMul !== undefined) setSpeedMul(initialConfig.speedMul);
+    if (initialConfig.releaseDeg !== undefined) setReleaseDeg(initialConfig.releaseDeg);
+    if (initialConfig.showVectors !== undefined) setShowVectors(initialConfig.showVectors);
+  }, [initialConfig?.radius, initialConfig?.speedMul, initialConfig?.releaseDeg, initialConfig?.showVectors]);
 
-  const analysis = useMemo(() => analyzeSketch(sketchPts, rx, ry, radius), [sketchPts, rx, ry, radius]);
+  useEffect(() => {
+    onConfigChange?.({ radius, speedMul, releaseDeg, showVectors });
+  }, [radius, speedMul, releaseDeg, showVectors, onConfigChange]);
+
+  const frame = useMemo(() => releaseFrame(releaseDeg, radius), [releaseDeg, radius]);
+  const { theta, rHat, tHat, rx, ry, hx, hy } = frame;
+
+  const analysis = useMemo(
+    () => analyzeSketch(sketchPts, releaseDeg, radius),
+    [sketchPts, releaseDeg, radius]
+  );
 
   const toCanvasCoords = useCallback((clientX: number, clientY: number): Pt | null => {
     const canvas = canvasRef.current;
@@ -253,10 +384,46 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
     };
   }, []);
 
+  const isPointOnGateControl = useCallback(
+    (pt: Pt): boolean => {
+      const distToHandle = Math.hypot(pt.x - hx, pt.y - hy);
+      if (distToHandle <= 20) return true;
+      const distToCenter = Math.hypot(pt.x - CX, pt.y - CY);
+      const distToGate = Math.hypot(pt.x - rx, pt.y - ry);
+      // Clicking the outer brass bezel or orbit ring away from the inner sketch dot rotates the gate
+      if (Math.abs(distToCenter - (radius + COMPASS_OFFSET)) <= 12) return true;
+      if (Math.abs(distToCenter - radius) <= 10 && distToGate > 24) return true;
+      return false;
+    },
+    [hx, hy, rx, ry, radius]
+  );
+
+  const updateAngleFromPt = useCallback((pt: Pt) => {
+    const rawRad = Math.atan2(pt.y - CY, pt.x - CX);
+    const deg = (((Math.round((rawRad * 180) / Math.PI + 90) % 360) + 360) % 360);
+    setReleaseDeg(deg);
+    const sector = Math.floor(deg / 15);
+    if (sector !== lastDetentSectorRef.current) {
+      lastDetentSectorRef.current = sector;
+      soundEngine.playDetent();
+    }
+  }, []);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const pt = toCanvasCoords(e.clientX, e.clientY);
     if (!pt) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+
+    if (isPointOnGateControl(pt) || e.shiftKey) {
+      setDraggingGate(true);
+      setRunning(false);
+      setRevealed(false);
+      setSketchPts([]);
+      updateAngleFromPt(pt);
+      soundEngine.playDetent(true);
+      return;
+    }
+
     setIsDrawing(true);
     setRunning(false);
     setRevealed(false);
@@ -266,19 +433,39 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isDrawing) return;
     const pt = toCanvasCoords(e.clientX, e.clientY);
     if (!pt) return;
-    setSketchPts((prev) => {
-      const last = prev[prev.length - 1];
-      if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 4.5) {
-        return [...prev, pt];
-      }
-      return prev;
-    });
+
+    if (draggingGate) {
+      updateAngleFromPt(pt);
+      return;
+    }
+
+    if (isDrawing) {
+      setSketchPts((prev) => {
+        const last = prev[prev.length - 1];
+        if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 4.5) {
+          return [...prev, pt];
+        }
+        return prev;
+      });
+      return;
+    }
+
+    setHoverGate(isPointOnGateControl(pt));
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (draggingGate) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      setDraggingGate(false);
+      soundEngine.playDetent(true);
+      return;
+    }
     if (!isDrawing) return;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
@@ -293,17 +480,57 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
     soundEngine.playDetent(true);
     setRunning(false);
     setRevealed(false);
-    setSketchPts(buildArchetypeSketch(kind, CX, CY, radius));
+    setSketchPts(buildArchetypeSketch(kind, releaseDeg, radius));
   };
 
-  const handleReset = () => {
+  const handleReset = useCallback(() => {
     soundEngine.playDetent(true);
     setSketchPts([]);
     setRunning(false);
     setRevealed(false);
-  };
+  }, []);
 
-  const handleReleaseAndCompare = () => {
+  const rk4Simulation = useMemo(() => {
+    const v0 = 225 * speedMul;
+    const e0 = 0.5 * v0 * v0;
+    const omega = v0 / radius;
+    const preAngleSpan = Math.PI * 1.15;
+    const approxDt = 1 / 160;
+    const preSteps = Math.max(56, Math.round(preAngleSpan / (omega * approxDt)));
+    const dt = preAngleSpan / (omega * preSteps);
+
+    const startAngle = theta - preAngleSpan;
+    let state: RK4State = {
+      x: CX + Math.cos(startAngle) * radius,
+      y: CY + Math.sin(startAngle) * radius,
+      vx: -Math.sin(startAngle) * v0,
+      vy: Math.cos(startAngle) * v0,
+      energyDrift: 0,
+    };
+
+    const preTrail: RK4State[] = [state];
+    let maxDrift = 0;
+    for (let i = 0; i < preSteps; i++) {
+      state = stepRK4(state, dt, true, CX, CY, radius, e0);
+      if (state.energyDrift > maxDrift) maxDrift = state.energyDrift;
+      preTrail.push(state);
+    }
+
+    // Continue seamlessly from final RK4 tethered state into force-free Newtonian flight (F = 0)
+    let freeState: RK4State = { ...state };
+    const postTrail: RK4State[] = [freeState];
+    const targetDist = rayToBounds(freeState.x, freeState.y, tHat.x, tHat.y, 24);
+    const postSteps = Math.max(44, Math.round(targetDist / (v0 * dt)));
+    for (let i = 0; i < postSteps; i++) {
+      freeState = stepRK4(freeState, dt, false, CX, CY, radius, e0);
+      if (freeState.energyDrift > maxDrift) maxDrift = freeState.energyDrift;
+      postTrail.push(freeState);
+    }
+
+    return { preTrail, postTrail, v0, maxDrift, dt };
+  }, [radius, speedMul, theta, tHat.x, tHat.y]);
+
+  const handleReleaseAndCompare = useCallback(() => {
     if (!analysis) return;
     setRevealed(true);
     setRunning(true);
@@ -314,46 +541,25 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
       label: analysis.archetypeLabel,
       summary: `RMS ${analysis.rmsPx.toFixed(1)} px (${analysis.errorPct.toFixed(0)}% R) · Exit ${
         analysis.exitDeg >= 0 ? "+" : ""
-      }${analysis.exitDeg.toFixed(1)}°`,
+      }${analysis.exitDeg.toFixed(1)}° · θ=${releaseDeg}° · ΔE/E₀ ${formatSciDrift(rk4Simulation.maxDrift)}`,
       divergencePx: Number(analysis.rmsPx.toFixed(1)),
       divergencePct: Number(analysis.errorPct.toFixed(1)),
       predictedValue: analysis.archetypeLabel,
-      groundTruthValue: "Newtonian Tangent (0.0°)",
+      groundTruthValue: `Newtonian Tangent (${releaseDeg}° gate)`,
     });
-  };
+  }, [analysis, confidence, onPredictCommit, releaseDeg, rk4Simulation.maxDrift]);
 
-  const rk4Simulation = useMemo(() => {
-    const v0 = 225 * speedMul;
-    const dt = 1 / 120;
-    const omega = v0 / radius;
-    const preAngleSpan = Math.PI * 1.16;
-    const preSteps = Math.max(44, Math.round(preAngleSpan / (omega * dt)));
-
-    const startAngle = -Math.PI / 2 - preAngleSpan;
-    let state: RK4State = {
-      x: CX + Math.cos(startAngle) * radius,
-      y: CY + Math.sin(startAngle) * radius,
-      vx: -Math.sin(startAngle) * v0,
-      vy: Math.cos(startAngle) * v0,
-    };
-
-    const preTrail: RK4State[] = [state];
-    for (let i = 0; i < preSteps; i++) {
-      state = stepRK4(state, dt, true, CX, CY, radius);
-      preTrail.push(state);
+  // Global keyboard shortcuts (Space = Release/Run, R = Reset)
+  const lastHotkeySeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!hotkeySignal || hotkeySignal.seq === lastHotkeySeqRef.current) return;
+    lastHotkeySeqRef.current = hotkeySignal.seq;
+    if (hotkeySignal.kind === "reset") {
+      handleReset();
+    } else if (hotkeySignal.kind === "run") {
+      if (analysis) handleReleaseAndCompare();
     }
-
-    let freeState: RK4State = { x: rx, y: ry, vx: v0, vy: 0 };
-    const postTrail: RK4State[] = [freeState];
-    const targetDist = W - rx - 44;
-    const postSteps = Math.max(44, Math.round(targetDist / (v0 * dt)));
-    for (let i = 0; i < postSteps; i++) {
-      freeState = stepRK4(freeState, dt, false, CX, CY, radius);
-      postTrail.push(freeState);
-    }
-
-    return { preTrail, postTrail, v0 };
-  }, [radius, speedMul, rx, ry]);
+  }, [hotkeySignal, analysis, handleReleaseAndCompare, handleReset]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -367,44 +573,113 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
     canvas.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const { preTrail, postTrail } = rk4Simulation;
+    const { preTrail, postTrail, v0 } = rk4Simulation;
     let animId = 0;
     let frameCursor = 0;
     let snapped = false;
-    const sparks: { x: number; y: number; vx: number; vy: number; life: number }[] = [];
+    let snapAge = 0;
+    const sparks: Spark[] = [];
 
-    const drawArrow = (x1: number, y1: number, x2: number, y2: number, color: string, width = 2.2) => {
+    const drawArrow = (x1: number, y1: number, x2: number, y2: number, color: string, width = 2.2, dashed = false) => {
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      if (len < 3) return;
       const ang = Math.atan2(y2 - y1, x2 - x1);
       ctx.save();
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
       ctx.lineWidth = width;
+      if (dashed) ctx.setLineDash([4, 3]);
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.stroke();
+      ctx.setLineDash([]);
+      const head = Math.min(8.5, Math.max(5.5, len * 0.25));
       ctx.beginPath();
       ctx.moveTo(x2, y2);
-      ctx.lineTo(x2 - 9 * Math.cos(ang - 0.4), y2 - 9 * Math.sin(ang - 0.4));
-      ctx.lineTo(x2 - 9 * Math.cos(ang + 0.4), y2 - 9 * Math.sin(ang + 0.4));
+      ctx.lineTo(x2 - head * Math.cos(ang - 0.42), y2 - head * Math.sin(ang - 0.42));
+      ctx.lineTo(x2 - head * Math.cos(ang + 0.42), y2 - head * Math.sin(ang + 0.42));
       ctx.closePath();
       ctx.fill();
       ctx.restore();
     };
 
+    const drawVelocityDecomposition = (s: RK4State, tetheredNow: boolean) => {
+      const vScale = 56 / Math.max(1, v0);
+      const vxPx = s.vx * vScale;
+      const vyPx = s.vy * vScale;
+
+      if (showVectors) {
+        // Orthogonal v_x and v_y legs + right-angle corner tick
+        if (Math.abs(vxPx) > 7) {
+          drawArrow(s.x, s.y, s.x + vxPx, s.y, pal.cobalt, 1.5, true);
+        }
+        if (Math.abs(vyPx) > 7) {
+          drawArrow(s.x + vxPx, s.y, s.x + vxPx, s.y + vyPx, pal.cobalt, 1.5, true);
+        }
+        if (Math.abs(vxPx) > 12 && Math.abs(vyPx) > 12) {
+          const sx = vxPx > 0 ? -6 : 6;
+          const sy = vyPx > 0 ? 6 : -6;
+          ctx.save();
+          ctx.strokeStyle = pal.cobalt;
+          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(s.x + vxPx + sx, s.y);
+          ctx.lineTo(s.x + vxPx + sx, s.y + sy);
+          ctx.lineTo(s.x + vxPx, s.y + sy);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.font = "600 9.5px 'IBM Plex Mono', monospace";
+        ctx.fillStyle = pal.cobalt;
+        if (Math.abs(vxPx) > 16) {
+          ctx.fillText("vₓ", s.x + vxPx * 0.5 - 5, s.y + (vyPx >= 0 ? -5 : 12));
+        }
+        if (Math.abs(vyPx) > 16) {
+          ctx.fillText("vᵧ", s.x + vxPx + (vxPx >= 0 ? 5 : -17), s.y + vyPx * 0.5 + 3);
+        }
+        ctx.restore();
+      }
+
+      // Resultant velocity vector v
+      drawArrow(s.x, s.y, s.x + vxPx, s.y + vyPx, pal.cobalt, 2.5, false);
+
+      // Inward centripetal force vector F_c (vanishes instantaneously when tetheredNow === false!)
+      if (tetheredNow) {
+        const fx = s.x + (CX - s.x) * 0.38;
+        const fy = s.y + (CY - s.y) * 0.38;
+        drawArrow(s.x, s.y, fx, fy, pal.brass, 2.3, false);
+        if (showVectors) {
+          ctx.save();
+          ctx.font = "700 9.5px 'IBM Plex Mono', monospace";
+          ctx.fillStyle = pal.brass;
+          ctx.fillText("F_c", (s.x + fx) * 0.5 + 6, (s.y + fy) * 0.5 - 4);
+          ctx.restore();
+        }
+      } else if (showVectors) {
+        ctx.save();
+        ctx.font = "700 9.5px 'IBM Plex Mono', monospace";
+        ctx.fillStyle = pal.emerald;
+        ctx.fillText("F_c → 0", Math.min(W - 54, Math.max(14, s.x - 22)), Math.max(22, s.y - 16));
+        ctx.restore();
+      }
+    };
+
     const drawLabelPill = (text: string, x: number, y: number, color: string) => {
       ctx.save();
-      ctx.font = "700 11px 'IBM Plex Mono', monospace";
+      ctx.font = "700 10.5px 'IBM Plex Mono', monospace";
       const tw = ctx.measureText(text).width;
-      const padX = 8;
-      const h = 21;
+      const padX = 7;
+      const h = 20;
       const clampedX = Math.max(12, Math.min(W - tw - padX * 2 - 12, x));
       const clampedY = Math.max(24, Math.min(H - 12, y));
       ctx.fillStyle = pal.hudBg;
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.15;
       ctx.beginPath();
-      ctx.roundRect(clampedX, clampedY - 14, tw + padX * 2, h, 5);
+      ctx.roundRect(clampedX, clampedY - 13.5, tw + padX * 2, h, 5);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = color;
@@ -433,38 +708,81 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
         ctx.stroke();
       }
 
-      // Compass orbit circle + fine degree ticks
+      // === Brass-and-Ink Precision Compass Reticle ===
       ctx.save();
+      // Subtle pivot crosshairs extending across the compass ring
+      ctx.strokeStyle = pal.brass;
+      ctx.globalAlpha = 0.16;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(CX - radius - 30, CY);
+      ctx.lineTo(CX + radius + 30, CY);
+      ctx.moveTo(CX, CY - radius - 30);
+      ctx.lineTo(CX, CY + radius + 30);
+      ctx.stroke();
+
+      // Outer machined brass compass bezel ring
+      const bezelR = radius + COMPASS_OFFSET;
+      ctx.strokeStyle = pal.brass;
+      ctx.globalAlpha = hoverGate || draggingGate ? 0.52 : 0.28;
+      ctx.lineWidth = hoverGate || draggingGate ? 1.8 : 1.15;
+      ctx.beginPath();
+      ctx.arc(CX, CY, bezelR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Fine 5° / 15° / 45° compass vernier ticks
+      for (let deg = 0; deg < 360; deg += 5) {
+        const a = ((deg - 90) * Math.PI) / 180;
+        const isCardinal = deg % 90 === 0;
+        const isMajor = deg % 45 === 0;
+        const isMed = deg % 15 === 0;
+        const tickLen = isCardinal ? 8 : isMajor ? 6 : isMed ? 4 : 2;
+        ctx.strokeStyle = isCardinal || isMajor ? pal.brass : pal.inkMuted;
+        ctx.globalAlpha = isCardinal ? 0.62 : isMed ? 0.36 : 0.18;
+        ctx.lineWidth = isCardinal ? 1.3 : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(CX + Math.cos(a) * (bezelR - tickLen), CY + Math.sin(a) * (bezelR - tickLen));
+        ctx.lineTo(CX + Math.cos(a) * bezelR, CY + Math.sin(a) * bezelR);
+        ctx.stroke();
+      }
+
+      // Engraved cardinal degree numerals (0°, 90°, 180°, 270°)
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = pal.inkMuted;
+      ctx.font = "600 9px 'IBM Plex Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("0°", CX, CY - bezelR - 6);
+      ctx.fillText("180°", CX, CY + bezelR + 13);
+      ctx.textAlign = "left";
+      ctx.fillText("90°", CX + bezelR + 6, CY + 3);
+      ctx.textAlign = "right";
+      ctx.fillText("270°", CX - bezelR - 6, CY + 3);
+      ctx.textAlign = "left";
+
+      // Dashed orbital trajectory track
       ctx.strokeStyle = pal.inkMuted;
-      ctx.globalAlpha = 0.36;
+      ctx.globalAlpha = 0.42;
       ctx.lineWidth = 1.4;
       ctx.setLineDash([5, 5]);
       ctx.beginPath();
       ctx.arc(CX, CY, radius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
-      for (let deg = 0; deg < 360; deg += 15) {
-        const a = (deg * Math.PI) / 180;
-        const tickLen = deg % 90 === 0 ? 6 : 3;
-        ctx.beginPath();
-        ctx.moveTo(CX + Math.cos(a) * (radius - tickLen), CY + Math.sin(a) * (radius - tickLen));
-        ctx.lineTo(CX + Math.cos(a) * (radius + tickLen), CY + Math.sin(a) * (radius + tickLen));
-        ctx.stroke();
-      }
       ctx.restore();
 
-      // Subtle clockwise motion arc hint
+      // Clockwise motion direction arc just behind the release gate
       ctx.save();
       ctx.strokeStyle = pal.brass;
-      ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = 0.58;
       ctx.lineWidth = 1.5;
+      const arcStart = theta - 0.85;
+      const arcEnd = theta - 0.28;
       ctx.beginPath();
-      ctx.arc(CX, CY, radius + 18, -Math.PI * 0.88, -Math.PI * 0.6);
+      ctx.arc(CX, CY, radius - 14, arcStart, arcEnd);
       ctx.stroke();
-      const arrowAng = -Math.PI * 0.6;
-      const ax = CX + Math.cos(arrowAng) * (radius + 18);
-      const ay = CY + Math.sin(arrowAng) * (radius + 18);
-      const tAng = arrowAng + Math.PI / 2;
+      const ax = CX + Math.cos(arcEnd) * (radius - 14);
+      const ay = CY + Math.sin(arcEnd) * (radius - 14);
+      const tAng = arcEnd + Math.PI / 2;
       ctx.fillStyle = pal.brass;
       ctx.beginPath();
       ctx.moveTo(ax, ay);
@@ -474,83 +792,125 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
       ctx.fill();
       ctx.restore();
 
+      // Delicate brass index sightline from Pivot to Release Gate
+      ctx.save();
+      ctx.strokeStyle = pal.brass;
+      ctx.globalAlpha = 0.25;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(CX, CY);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+      ctx.restore();
+
       // Brass Pivot Hub
       ctx.save();
       ctx.fillStyle = pal.brassSoft;
       ctx.beginPath();
-      ctx.arc(CX, CY, 14, 0, Math.PI * 2);
+      ctx.arc(CX, CY, 13, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = pal.brass;
       ctx.lineWidth = 1.4;
       ctx.stroke();
       ctx.fillStyle = pal.brass;
       ctx.beginPath();
-      ctx.arc(CX, CY, 5, 0, Math.PI * 2);
+      ctx.arc(CX, CY, 4.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
       ctx.fillStyle = pal.inkMuted;
-      ctx.font = "600 10px 'IBM Plex Mono', monospace";
+      ctx.font = "600 9.5px 'IBM Plex Mono', monospace";
       ctx.textAlign = "center";
-      ctx.fillText("PIVOT", CX, CY + 27);
+      ctx.fillText("PIVOT", CX, CY + 25);
       ctx.textAlign = "left";
 
-      // Release Gate at 12-o'clock
+      // Draggable 360° Brass Compass Knob on outer bezel
+      ctx.save();
+      ctx.strokeStyle = pal.brass;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(rx + rHat.x * 8, ry + rHat.y * 8);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+
+      if (hoverGate || draggingGate) {
+        ctx.fillStyle = pal.brassSoft;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = draggingGate ? pal.brass : pal.hudBg;
+      ctx.strokeStyle = pal.brass;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(hx, hy, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = draggingGate ? pal.bg : pal.brass;
+      ctx.beginPath();
+      ctx.arc(hx, hy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Release Gate Reticle on the orbit circumference
       ctx.save();
       if (sketchPts.length < 3 && !revealed) {
         ctx.fillStyle = pal.vermilionSoft;
         ctx.beginPath();
-        ctx.arc(rx, ry, 20, 0, Math.PI * 2);
+        ctx.arc(rx, ry, 19, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.fillStyle = pal.brassSoft;
       ctx.beginPath();
-      ctx.arc(rx, ry, 11, 0, Math.PI * 2);
+      ctx.arc(rx, ry, 10.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = pal.brass;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(rx, ry, 6.5, 0, Math.PI * 2);
+      ctx.arc(rx, ry, 6.2, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = pal.brass;
       ctx.beginPath();
-      ctx.arc(rx, ry, 2.5, 0, Math.PI * 2);
+      ctx.arc(rx, ry, 2.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
+      // Release Gate tag (positioned cleanly outside the bezel)
+      const tagX = Math.max(14, Math.min(W - 150, hx + rHat.x * 16 - 58));
+      const tagY = Math.max(24, Math.min(H - 18, hy + rHat.y * 16 + 4));
       ctx.fillStyle = pal.brass;
-      ctx.font = "700 10px 'IBM Plex Mono', monospace";
-      ctx.fillText("RELEASE POINT (T → 0)", rx - 146, ry - 18);
+      ctx.font = "700 9.5px 'IBM Plex Mono', monospace";
+      ctx.fillText(`GATE ${releaseDeg}° (DRAG ↻)`, tagX, tagY);
 
       // Refined On-Canvas Visual Callout inviting drawing directly on parchment
       if (sketchPts.length < 3 && !revealed) {
         ctx.save();
-        // Delicate leader arc hinting you can draw freely from the release gate
         ctx.strokeStyle = pal.vermilion;
-        ctx.globalAlpha = 0.45;
+        ctx.globalAlpha = 0.42;
         ctx.lineWidth = 1.6;
         ctx.setLineDash([4, 6]);
         ctx.beginPath();
-        ctx.moveTo(rx + 18, ry);
-        ctx.quadraticCurveTo(rx + 96, ry - 4, CX + radius + 34, ry + 34);
+        ctx.moveTo(rx + tHat.x * 18, ry + tHat.y * 18);
+        ctx.lineTo(rx + tHat.x * 78, ry + tHat.y * 78);
         ctx.stroke();
         ctx.restore();
 
-        // Editorial serif on-canvas callout pill positioned cleanly outside the orbit circle
-        const line1 = "Drag anywhere from the release point";
-        const line2 = "to sketch your predicted path";
+        const line1 = "Drag from the gate to sketch predicted path";
+        const line2 = "or drag the brass knob to rotate gate 360°";
         ctx.save();
-        ctx.font = "500 15.5px 'Newsreader', Georgia, serif";
+        ctx.font = "500 14.5px 'Newsreader', Georgia, serif";
         const textW = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width);
-        const boxW = Math.ceil(textW) + 34;
-        const boxH = 58;
-        const calloutX = Math.min(W - boxW - 22, CX + radius + 34);
-        const calloutY = Math.max(54, ry + 14);
+        const boxW = Math.ceil(textW) + 28;
+        const boxH = 54;
+        // Anchor cleanly in top-right or bottom-right depending on release quadrant
+        const calloutX = W - boxW - 16;
+        const calloutY = releaseDeg >= 45 && releaseDeg <= 135 ? 16 : H - boxH - 44;
 
         ctx.fillStyle = pal.hudBg;
         ctx.strokeStyle = pal.vermilion;
         ctx.globalAlpha = 0.96;
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.15;
         ctx.beginPath();
         ctx.roundRect(calloutX, calloutY, boxW, boxH, 9);
         ctx.fill();
@@ -558,10 +918,10 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
 
         ctx.globalAlpha = 1;
         ctx.fillStyle = pal.ink;
-        ctx.fillText(line1, calloutX + 17, calloutY + 24);
+        ctx.fillText(line1, calloutX + 14, calloutY + 22);
         ctx.fillStyle = pal.vermilion;
-        ctx.font = "italic 500 15.5px 'Newsreader', Georgia, serif";
-        ctx.fillText(line2, calloutX + 17, calloutY + 45);
+        ctx.font = "italic 500 14px 'Newsreader', Georgia, serif";
+        ctx.fillText(line2, calloutX + 14, calloutY + 41);
         ctx.restore();
       }
 
@@ -571,10 +931,9 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
         const totalPost = postTrail.length - 1;
         if (cursor > totalPre) {
           const postIdx = Math.min(totalPost, Math.floor(cursor - totalPre));
-          const postFrac = postIdx / totalPost;
+          const postFrac = postIdx / Math.max(1, totalPost);
           const visibleCount = Math.max(2, Math.floor(postFrac * analysis.sampledDrawn.length));
 
-          // Translucent Distill-style divergence ribbon between drawn & Newtonian tangent
           ctx.save();
           ctx.fillStyle = pal.vermilion;
           ctx.globalAlpha = 0.085;
@@ -589,9 +948,8 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
           ctx.closePath();
           ctx.fill();
 
-          // Subtle error bridges
           ctx.strokeStyle = pal.vermilion;
-          ctx.globalAlpha = 0.3;
+          ctx.globalAlpha = 0.32;
           ctx.lineWidth = 1;
           for (let i = 4; i < visibleCount; i += 4) {
             const dp = analysis.sampledDrawn[i];
@@ -628,10 +986,8 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
         ctx.fill();
         ctx.restore();
 
-        // Bold direct-on-canvas annotation: "Your Sketch"
         const anchorPt = sketchPts[Math.min(sketchPts.length - 1, Math.floor(sketchPts.length * 0.72))];
-        const yOff = anchorPt.y >= ry ? 24 : -14;
-        drawLabelPill("Your Sketch", anchorPt.x - 16, anchorPt.y + yOff, pal.vermilion);
+        drawLabelPill("Your Sketch", anchorPt.x - 16, anchorPt.y + 22, pal.vermilion);
       }
 
       // Poised bob before release
@@ -646,9 +1002,7 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
         ctx.lineTo(s.x, s.y);
         ctx.stroke();
 
-        drawArrow(s.x, s.y, s.x + (CX - s.x) * 0.34, s.y + (CY - s.y) * 0.34, pal.brass, 2.2);
-        const vNorm = Math.hypot(s.vx, s.vy) || 1;
-        drawArrow(s.x, s.y, s.x + (s.vx / vNorm) * 52, s.y + (s.vy / vNorm) * 52, pal.cobalt, 2.4);
+        drawVelocityDecomposition(s, true);
 
         ctx.fillStyle = pal.cobalt;
         ctx.beginPath();
@@ -673,7 +1027,7 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
         ctx.lineWidth = 2.8;
         ctx.globalAlpha = 0.42;
         ctx.beginPath();
-        const startTrail = Math.max(0, idx - 38);
+        const startTrail = Math.max(0, idx - 46);
         for (let i = startTrail; i <= idx; i++) {
           if (i === startTrail) ctx.moveTo(preTrail[i].x, preTrail[i].y);
           else ctx.lineTo(preTrail[i].x, preTrail[i].y);
@@ -688,42 +1042,92 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
         ctx.lineTo(s.x, s.y);
         ctx.stroke();
 
-        drawArrow(s.x, s.y, s.x + (CX - s.x) * 0.35, s.y + (CY - s.y) * 0.35, pal.brass, 2.2);
-        const vNorm = Math.hypot(s.vx, s.vy) || 1;
-        drawArrow(s.x, s.y, s.x + (s.vx / vNorm) * 52, s.y + (s.vy / vNorm) * 52, pal.cobalt, 2.4);
+        drawVelocityDecomposition(s, true);
 
         ctx.fillStyle = pal.cobalt;
         ctx.beginPath();
         ctx.arc(s.x, s.y, 9.5, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = pal.bg;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
       } else {
+        // Exact frame tension drops to 0: glowing brass tether-snap spark burst + recoil!
         if (!snapped && running) {
           snapped = true;
+          snapAge = 1;
           soundEngine.playSnap();
-          for (let i = 0; i < 16; i++) {
-            const a = Math.random() * Math.PI * 2;
-            const sp = 1.2 + Math.random() * 2.6;
-            sparks.push({ x: rx, y: ry, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1.0 });
+          for (let i = 0; i < 26; i++) {
+            const a = (i / 26) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+            const sp = 1.4 + Math.random() * 3.8;
+            sparks.push({
+              x: rx,
+              y: ry,
+              vx: Math.cos(a) * sp + tHat.x * 1.1,
+              vy: Math.sin(a) * sp + tHat.y * 1.1,
+              life: 1.0,
+              size: 1.8 + Math.random() * 2.1,
+              bright: i % 3 === 0,
+            });
           }
+        }
+
+        // Severed tether brief recoil toward pivot
+        if (snapAge > 0 && snapAge < 22) {
+          const frac = Math.max(0, 1 - snapAge / 22);
+          ctx.save();
+          ctx.strokeStyle = pal.brass;
+          ctx.globalAlpha = frac * 0.85;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(CX, CY);
+          ctx.lineTo(CX + (rx - CX) * frac, CY + (ry - CY) * frac);
+          ctx.stroke();
+
+          // Glowing shockwave halo ring at snap point
+          const ringR = 8 + (1 - frac) * 34;
+          ctx.strokeStyle = pal.brass;
+          ctx.globalAlpha = frac * 0.72;
+          ctx.lineWidth = 2.4 * frac;
+          ctx.beginPath();
+          ctx.arc(rx, ry, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          const grad = ctx.createRadialGradient(rx, ry, 1, rx, ry, 24 * frac + 6);
+          grad.addColorStop(0, "rgba(255, 224, 138, 0.75)");
+          grad.addColorStop(0.5, pal.brassSoft);
+          grad.addColorStop(1, "rgba(255, 224, 138, 0)");
+          ctx.fillStyle = grad;
+          ctx.globalAlpha = frac;
+          ctx.beginPath();
+          ctx.arc(rx, ry, 24 * frac + 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          snapAge += 1;
         }
 
         for (const sp of sparks) {
           sp.x += sp.vx;
           sp.y += sp.vy;
-          sp.life = Math.max(0, sp.life - 0.04);
+          sp.vx *= 0.94;
+          sp.vy *= 0.94;
+          sp.life = Math.max(0, sp.life - 0.032);
           if (sp.life > 0) {
-            ctx.fillStyle = pal.brass;
+            ctx.save();
             ctx.globalAlpha = sp.life;
+            ctx.shadowColor = pal.brass;
+            ctx.shadowBlur = sp.bright ? 10 : 5;
+            ctx.fillStyle = sp.bright ? "#FFF4CC" : pal.brass;
             ctx.beginPath();
-            ctx.arc(sp.x, sp.y, 2.4, 0, Math.PI * 2);
+            ctx.arc(sp.x, sp.y, sp.size * (0.5 + 0.5 * sp.life), 0, Math.PI * 2);
             ctx.fill();
-            ctx.globalAlpha = 1;
+            ctx.restore();
           }
         }
 
         const postIdx = Math.min(totalPost, Math.floor(cursor - totalPre));
         const curr = postTrail[postIdx];
-        const postFrac = postIdx / totalPost;
+        const postFrac = postIdx / Math.max(1, totalPost);
 
         // True Newtonian Tangent Cobalt Path
         ctx.save();
@@ -731,14 +1135,14 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
         ctx.lineWidth = 3.5;
         ctx.lineCap = "round";
         ctx.beginPath();
-        ctx.moveTo(rx, ry);
+        ctx.moveTo(postTrail[0].x, postTrail[0].y);
         for (let i = 1; i <= postIdx; i++) {
           ctx.lineTo(postTrail[i].x, postTrail[i].y);
         }
         ctx.stroke();
         ctx.restore();
 
-        drawArrow(curr.x, curr.y, Math.min(W - 14, curr.x + 48), curr.y, pal.cobalt, 2.4);
+        drawVelocityDecomposition(curr, false);
 
         ctx.fillStyle = pal.cobalt;
         ctx.beginPath();
@@ -748,9 +1152,9 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
         ctx.lineWidth = 2.2;
         ctx.stroke();
 
-        // Bold direct-on-canvas annotation: "Newtonian Tangent"
-        if (postFrac > 0.32) {
-          drawLabelPill("Newtonian Tangent (F = 0)", rx + 118, ry - 18, pal.cobalt);
+        if (postFrac > 0.34) {
+          const midPt = postTrail[Math.floor(postIdx * 0.55)];
+          drawLabelPill("Newtonian Tangent (F = 0)", midPt.x - 56, midPt.y - 18, pal.cobalt);
         }
       }
     };
@@ -759,7 +1163,7 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
 
     const tick = () => {
       if (running) {
-        const stepRate = slowMo ? 0.85 : 2.5;
+        const stepRate = slowMo ? 1.0 : 3.1;
         frameCursor += stepRate;
         if (frameCursor >= totalFrames) {
           frameCursor = totalFrames;
@@ -781,30 +1185,58 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
 
     tick();
     return () => cancelAnimationFrame(animId);
-  }, [sketchPts, revealed, running, slowMo, simKey, rk4Simulation, radius, speedMul, rx, ry, analysis, theme]);
+  }, [
+    sketchPts,
+    revealed,
+    running,
+    slowMo,
+    simKey,
+    rk4Simulation,
+    radius,
+    speedMul,
+    releaseDeg,
+    showVectors,
+    hoverGate,
+    draggingGate,
+    theta,
+    rHat,
+    tHat,
+    rx,
+    ry,
+    hx,
+    hy,
+    analysis,
+    theme,
+  ]);
+
+  const canvasCursor = draggingGate ? "grabbing" : hoverGate ? "grab" : "crosshair";
 
   return (
     <>
       {/* Commanding 2x Retina Interactive Canvas */}
-      <div className="canvas-stage" style={{ cursor: "crosshair" }}>
-        {/* Top-Left Floating Precision Telemetry Pill */}
+      <div className="canvas-stage" style={{ cursor: canvasCursor }}>
+        {/* Top-Left Floating Precision Telemetry Pill with RK4 Energy Drift */}
         <div className="hud-float top-left pointer-none">
           <span style={{ color: "var(--brass)" }}>PLATE I · RK4</span>
+          <span>θ {releaseDeg}°</span>
           <span>v₀ {speedMul.toFixed(1)}×</span>
-          <span>R {radius}px</span>
+          <span style={{ color: "var(--emerald)" }} title="RK4 Relative Kinetic Energy Conservation Drift">
+            ΔE/E₀ {formatSciDrift(rk4Simulation.maxDrift)}
+          </span>
         </div>
 
-        {/* Floating RMS Divergence Badge right on the chart once released */}
+        {/* Floating RMS Divergence & Energy Conservation Badge right on the chart once released */}
         {revealed && analysis && (
           <div className={`rms-badge ${analysis.aligned ? "aligned" : ""}`}>
-            <div className="rms-badge-label">RMS Divergence</div>
+            <div className="rms-badge-label">RMS L2 Divergence · RK4 Drift</div>
             <div className="rms-badge-value">
               {analysis.rmsPx.toFixed(1)} px{" "}
               <span style={{ fontSize: 11.5, fontWeight: 600 }}>({analysis.errorPct.toFixed(0)}% R)</span>
             </div>
             <div className="rms-badge-meta">
               Exit {analysis.exitDeg >= 0 ? "+" : ""}
-              {analysis.exitDeg.toFixed(1)}° · {analysis.archetypeLabel}
+              {analysis.exitDeg.toFixed(1)}° · ΔE/E₀ {formatSciDrift(rk4Simulation.maxDrift)} ·{" "}
+              {analysis.archetypeLabel}
             </div>
           </div>
         )}
@@ -815,10 +1247,10 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
             <span className="swatch" style={{ background: "var(--vermilion)" }} /> Your Sketch
           </span>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-            <span className="swatch" style={{ background: "var(--cobalt)" }} /> Newtonian Tangent
+            <span className="swatch" style={{ background: "var(--cobalt)" }} /> Tangent (vₓ, vᵧ)
           </span>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-            <span className="swatch" style={{ background: "var(--brass)" }} /> Tension F_c
+            <span className="swatch" style={{ background: "var(--brass)" }} /> Tension F_c → 0
           </span>
         </div>
 
@@ -828,6 +1260,9 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onPointerLeave={() => {
+            if (!draggingGate) setHoverGate(false);
+          }}
           style={{ aspectRatio: `${W} / ${H}`, minHeight: 440 }}
         />
       </div>
@@ -855,8 +1290,8 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
             <span>R</span>
             <input
               type="range"
-              min={88}
-              max={142}
+              min={76}
+              max={128}
               step={2}
               value={radius}
               onChange={(e) => {
@@ -871,17 +1306,44 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
           </label>
 
           <button
+            className={`btn-toggle-pill ${showVectors ? "active" : ""}`}
+            onClick={() => {
+              soundEngine.playDetent();
+              setShowVectors((v) => !v);
+            }}
+            title="Toggle velocity (vₓ, vᵧ) and centripetal (F_c → 0) vector decomposition"
+          >
+            <Compass size={12} /> Vectors
+          </button>
+
+          <button
             className={`btn-toggle-pill ${slowMo ? "active" : ""}`}
             onClick={() => {
               soundEngine.playDetent();
               setSlowMo((s) => !s);
             }}
           >
-            <Timer size={12} /> 0.35× Slow-Mo
+            <Timer size={12} /> 0.35×
           </button>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {onShareProblem && (
+            <button
+              className={`btn btn-sm btn-ghost share-btn ${shareCopied ? "copied" : ""}`}
+              onClick={() =>
+                onShareProblem({
+                  plate: "impetus",
+                  impetus: { radius, speedMul, releaseDeg, showVectors },
+                })
+              }
+              title="Copy shareable teacher problem link"
+            >
+              {shareCopied ? <Check size={12} /> : <Link2 size={12} />}
+              {shareCopied ? "Copied" : "Share"}
+            </button>
+          )}
+
           <button
             className="btn btn-sm btn-ghost"
             onClick={handleReset}
@@ -895,15 +1357,21 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, con
             disabled={!analysis}
             onClick={handleReleaseAndCompare}
           >
-            <Play size={14} /> {hasCommitted && revealed ? "Replay & Compare" : "Release & Compare"}
+            <Play size={14} /> {hasCommitted && revealed ? "Replay" : "Release & Compare"}
           </button>
         </div>
       </div>
 
       {/* Whisper-Quiet Quick Sketch Archetypes (Keyboard / Trackpad Accessibility) */}
-      <div className="bench-subdock" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-        <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-          Quick sketch:
+      <div
+        className="bench-subdock"
+        style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}
+      >
+        <span
+          className="mono"
+          style={{ fontSize: 10.5, color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}
+        >
+          Quick sketch ({releaseDeg}° gate):
         </span>
         <div className="preset-strip">
           <button className="preset-btn quiet" onClick={() => loadArchetype("impetus")}>

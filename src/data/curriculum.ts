@@ -460,7 +460,7 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
     whyBrainsBelieveIt:
       "Sorva (2013) shows novices lack an explicit notional machine for memory frames: without seeing separate activation records allocated per call, brains assume `n` lives in one overwritten slot.",
     counterExamplePrompt:
-      "Scrub the Call-Stack Frame Memory Inspector: notice Frame #1 keeps `n = 4` frozen at address `0x1040` while Frame #2 creates an independent `n = 3` at `0x1080`.",
+      "Scrub the Call-Stack Frame Memory Inspector: notice Frame #1 keeps `n = 4` frozen at address `0x7FF0` while Frame #2 creates an independent `n = 3` at `0x7FB0`.",
     socraticSteps: [
       {
         question:

@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, Sparkles } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, Link2, Minus, Pause, Play, Plus, RotateCcw, Sparkles } from "lucide-react";
 import { EmpiricalMetrics } from "../data/curriculum";
+import { RecursionShareConfig, SharePayload } from "../utils/shareCodec";
 import { soundEngine } from "../utils/soundEngine";
 import { CANVAS_PALETTES, ThemeMode } from "../utils/theme";
 
@@ -14,6 +15,11 @@ interface Props {
   hasCommitted: boolean;
   confidence: number;
   theme: ThemeMode;
+  initialConfig?: Partial<RecursionShareConfig>;
+  onConfigChange?: (cfg: RecursionShareConfig) => void;
+  onShareProblem?: (payload: SharePayload) => void;
+  shareCopied?: boolean;
+  hotkeySignal?: { kind: "run" | "reset"; seq: number } | null;
 }
 
 type TrapMode = "factorial" | "fibonacci" | "bsearch";
@@ -31,12 +37,15 @@ interface TreeNode {
   id: number;
   parentId: number | null;
   label: string;
+  addr: string;
   argKey: number;
   depth: number;
   state: "active" | "done" | "redundant" | "cached";
   retVal?: number;
   isRedundant?: boolean;
   isCacheHit?: boolean;
+  pushStepIdx: number;
+  returnStepIdx?: number;
 }
 
 interface TraceStep {
@@ -45,6 +54,7 @@ interface TraceStep {
   caption: string;
   depth: number;
   isReturning: boolean;
+  activeNodeId: number;
   frames: FrameRecord[];
   treeNodes: TreeNode[];
   memoSnapshot?: Record<number, number>;
@@ -55,6 +65,12 @@ interface TraceStep {
 }
 
 const BSEARCH_ARR = [3, 8, 14, 21, 29, 34, 42, 57, 68, 79, 91];
+const BSEARCH_TARGETS = [8, 14, 42, 68, 91, 50];
+
+/** Realistic downward-growing stack-frame memory addresses anchored at 0x7FF0. */
+function stackAddr(depth: number): string {
+  return `0x${(0x7ff0 - depth * 0x40).toString(16).toUpperCase()}`;
+}
 
 function buildFactorialTrace(nInput: number): TraceStep[] {
   const steps: TraceStep[] = [];
@@ -63,13 +79,14 @@ function buildFactorialTrace(nInput: number): TraceStep[] {
   let nextId = 1;
   let stepNo = 1;
 
-  const snap = (line: number, caption: string, isReturning: boolean, outputSoFar: string) => {
+  const snap = (line: number, caption: string, isReturning: boolean, activeNodeId: number, outputSoFar: string) => {
     steps.push({
       step: stepNo++,
       line,
       caption,
       depth: Math.max(0, stack.length - 1),
       isReturning,
+      activeNodeId,
       frames: stack.map((f) => ({ ...f })),
       treeNodes: tree.map((t) => ({ ...t })),
       outputSoFar,
@@ -80,7 +97,8 @@ function buildFactorialTrace(nInput: number): TraceStep[] {
 
   function run(n: number, parentId: number | null): number {
     const id = nextId++;
-    const addr = `0x${(0x1040 + stack.length * 0x40).toString(16).toUpperCase()}`;
+    const depth = stack.length;
+    const addr = stackAddr(depth);
     if (stack.length > 0) stack[stack.length - 1].status = "paused";
     const frame: FrameRecord = {
       id,
@@ -91,17 +109,28 @@ function buildFactorialTrace(nInput: number): TraceStep[] {
       status: "active",
     };
     stack.push(frame);
-    const node: TreeNode = { id, parentId, label: `fact(${n})`, argKey: n, depth: stack.length - 1, state: "active" };
+    const pushStepIdx = steps.length;
+    const node: TreeNode = {
+      id,
+      parentId,
+      label: `fact(${n})`,
+      addr,
+      argKey: n,
+      depth,
+      state: "active",
+      pushStepIdx,
+    };
     tree.push(node);
 
-    snap(1, `Push Frame #${stack.length} (${addr}): allocates private local n = ${n}.`, false, "—");
+    snap(1, `Push Frame #${stack.length} (${addr}): allocates private local n = ${n}.`, false, id, "—");
 
     if (n <= 1) {
       frame.pending = "return 1 (base case)";
       frame.status = "returning";
       node.state = "done";
       node.retVal = 1;
-      snap(2, `Base case reached at ${addr}. Returns 1 strictly to caller below.`, true, "1 → caller");
+      node.returnStepIdx = steps.length;
+      snap(2, `Base case reached at ${addr}. Returns 1 strictly to caller below.`, true, id, "1 → caller");
       stack.pop();
       return 1;
     }
@@ -112,10 +141,12 @@ function buildFactorialTrace(nInput: number): TraceStep[] {
     frame.pending = `${n} × ${sub} = ${res} → return ${res}`;
     node.state = "done";
     node.retVal = res;
+    node.returnStepIdx = steps.length;
     snap(
       4,
       `Unwind Frame #${stack.length} (${addr}): preserved local n = ${n} → ${n} × ${sub} = ${res}.`,
       true,
+      id,
       stack.length === 1 ? `Final = ${res}` : `${res} → caller`
     );
     stack.pop();
@@ -123,6 +154,13 @@ function buildFactorialTrace(nInput: number): TraceStep[] {
   }
 
   run(nInput, null);
+  // Backfill returnStepIdx onto all snapshots so clicking any rendered node knows its push & return steps
+  const returnMap = new Map(tree.map((t) => [t.id, t.returnStepIdx]));
+  for (const s of steps) {
+    for (const tn of s.treeNodes) {
+      tn.returnStepIdx = returnMap.get(tn.id);
+    }
+  }
   return steps;
 }
 
@@ -136,13 +174,14 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
   let stepNo = 1;
   let redundantTotal = 0;
 
-  const snap = (line: number, caption: string, isReturning: boolean, outputSoFar: string) => {
+  const snap = (line: number, caption: string, isReturning: boolean, activeNodeId: number, outputSoFar: string) => {
     steps.push({
       step: stepNo++,
       line,
       caption,
       depth: Math.max(0, stack.length - 1),
       isReturning,
+      activeNodeId,
       frames: stack.map((f) => ({ ...f })),
       treeNodes: tree.map((t) => ({ ...t })),
       memoSnapshot: useMemo ? { ...memo } : undefined,
@@ -154,7 +193,8 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
 
   function run(n: number, parentId: number | null): number {
     const id = nextId++;
-    const addr = `0x${(0x2000 + stack.length * 0x40).toString(16).toUpperCase()}`;
+    const depth = stack.length;
+    const addr = stackAddr(depth);
     if (stack.length > 0) stack[stack.length - 1].status = "paused";
 
     const alreadyComputed = (seenCounts[n] || 0) >= 1;
@@ -172,21 +212,31 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
     };
     stack.push(frame);
 
+    const pushStepIdx = steps.length;
     const node: TreeNode = {
       id,
       parentId,
       label: `f(${n})`,
+      addr,
       argKey: n,
-      depth: stack.length - 1,
+      depth,
       state: isCacheHit ? "cached" : isRedundant ? "redundant" : "active",
       isRedundant,
       isCacheHit,
+      pushStepIdx,
     };
     tree.push(node);
 
     if (isCacheHit) {
       node.retVal = memo[n];
-      snap(2, `Cache HIT for fib(${n}) = ${memo[n]} — skips redundant subtree in O(1).`, true, `memo[${n}] = ${memo[n]}`);
+      node.returnStepIdx = steps.length;
+      snap(
+        2,
+        `Cache HIT for fib(${n}) = ${memo[n]} at ${addr} — skips redundant subtree in O(1).`,
+        true,
+        id,
+        `memo[${n}] = ${memo[n]}`
+      );
       stack.pop();
       return memo[n];
     }
@@ -197,6 +247,7 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
         ? `REDUNDANT subcall fib(${n}) at ${addr} — recomputing an identical subtree.`
         : `Push fib(${n}) at ${addr} (depth ${stack.length}).`,
       false,
+      id,
       "—"
     );
 
@@ -207,7 +258,8 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
       frame.pending = `return ${n}`;
       node.state = isRedundant ? "redundant" : "done";
       node.retVal = n;
-      snap(3, `Base case fib(${n}) returns ${n}.`, true, `${n} → caller`);
+      node.returnStepIdx = steps.length;
+      snap(3, `Base case fib(${n}) at ${addr} returns ${n}.`, true, id, `${n} → caller`);
       stack.pop();
       return n;
     }
@@ -223,10 +275,12 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
     frame.pending = `${left} + ${right} = ${res}`;
     node.state = isRedundant ? "redundant" : "done";
     node.retVal = res;
+    node.returnStepIdx = steps.length;
     snap(
       4,
-      `Unwind fib(${n}): ${left} + ${right} = ${res}${useMemo ? ` (cached)` : ""}.`,
+      `Unwind fib(${n}) at ${addr}: ${left} + ${right} = ${res}${useMemo ? ` (cached)` : ""}.`,
       true,
+      id,
       stack.length === 1 ? `Final = ${res}` : `${res} → caller`
     );
     stack.pop();
@@ -234,6 +288,12 @@ function buildFibTrace(nInput: number, useMemo: boolean): TraceStep[] {
   }
 
   run(nInput, null);
+  const returnMap = new Map(tree.map((t) => [t.id, t.returnStepIdx]));
+  for (const s of steps) {
+    for (const tn of s.treeNodes) {
+      tn.returnStepIdx = returnMap.get(tn.id);
+    }
+  }
   return steps;
 }
 
@@ -248,6 +308,7 @@ function buildBinarySearchTrace(target: number): TraceStep[] {
     line: number,
     caption: string,
     isReturning: boolean,
+    activeNodeId: number,
     bounds: { lo: number; hi: number; mid: number },
     outputSoFar: string
   ) => {
@@ -257,6 +318,7 @@ function buildBinarySearchTrace(target: number): TraceStep[] {
       caption,
       depth: Math.max(0, stack.length - 1),
       isReturning,
+      activeNodeId,
       frames: stack.map((f) => ({ ...f })),
       treeNodes: tree.map((t) => ({ ...t })),
       bsearchBounds: { arr: BSEARCH_ARR, target, ...bounds },
@@ -268,7 +330,8 @@ function buildBinarySearchTrace(target: number): TraceStep[] {
 
   function run(lo: number, hi: number, parentId: number | null): number {
     const id = nextId++;
-    const addr = `0x${(0x3000 + stack.length * 0x40).toString(16).toUpperCase()}`;
+    const depth = stack.length;
+    const addr = stackAddr(depth);
     if (stack.length > 0) stack[stack.length - 1].status = "paused";
     const mid = Math.floor((lo + hi) / 2);
 
@@ -281,17 +344,35 @@ function buildBinarySearchTrace(target: number): TraceStep[] {
       status: "active",
     };
     stack.push(frame);
-    const node: TreeNode = { id, parentId, label: `[${lo}..${hi}]`, argKey: mid, depth: stack.length - 1, state: "active" };
+    const pushStepIdx = steps.length;
+    const node: TreeNode = {
+      id,
+      parentId,
+      label: `[${lo}..${hi}]`,
+      addr,
+      argKey: mid,
+      depth,
+      state: "active",
+      pushStepIdx,
+    };
     tree.push(node);
 
-    snap(2, `Inspect midpoint arr[${mid}] = ${BSEARCH_ARR[mid]} inside [${lo}..${hi}].`, false, { lo, hi, mid }, "—");
+    snap(
+      2,
+      `Frame ${addr}: inspect midpoint arr[${mid}] = ${BSEARCH_ARR[mid]} inside [${lo}..${hi}].`,
+      false,
+      id,
+      { lo, hi, mid },
+      "—"
+    );
 
     if (lo > hi) {
       frame.status = "returning";
       frame.pending = "return -1 (absent)";
       node.state = "done";
       node.retVal = -1;
-      snap(1, `Empty interval (lo > hi): target ${target} not found.`, true, { lo, hi, mid }, "-1");
+      node.returnStepIdx = steps.length;
+      snap(1, `Empty interval (lo > hi) at ${addr}: target ${target} not found.`, true, id, { lo, hi, mid }, "-1");
       stack.pop();
       return -1;
     }
@@ -301,7 +382,15 @@ function buildBinarySearchTrace(target: number): TraceStep[] {
       frame.pending = `FOUND at [${mid}] → return ${mid}`;
       node.state = "done";
       node.retVal = mid;
-      snap(3, `Match! arr[${mid}] === ${target}. Unwinds index ${mid} in O(log n).`, true, { lo, hi, mid }, `idx = ${mid}`);
+      node.returnStepIdx = steps.length;
+      snap(
+        3,
+        `Match at ${addr}! arr[${mid}] === ${target}. Unwinds index ${mid} in O(log n).`,
+        true,
+        id,
+        { lo, hi, mid },
+        `idx = ${mid}`
+      );
       stack.pop();
       return mid;
     }
@@ -312,12 +401,26 @@ function buildBinarySearchTrace(target: number): TraceStep[] {
     frame.pending = `forwards index ${res}`;
     node.state = "done";
     node.retVal = res;
-    snap(4, `Unwind Frame #${stack.length}: forwards index ${res} to caller.`, true, { lo, hi, mid }, `idx = ${res}`);
+    node.returnStepIdx = steps.length;
+    snap(
+      4,
+      `Unwind Frame #${stack.length} (${addr}): forwards index ${res} to caller.`,
+      true,
+      id,
+      { lo, hi, mid },
+      `idx = ${res}`
+    );
     stack.pop();
     return res;
   }
 
   run(0, BSEARCH_ARR.length - 1, null);
+  const returnMap = new Map(tree.map((t) => [t.id, t.returnStepIdx]));
+  for (const s of steps) {
+    for (const tn of s.treeNodes) {
+      tn.returnStepIdx = returnMap.get(tn.id);
+    }
+  }
   return steps;
 }
 
@@ -347,17 +450,41 @@ const CODE_BY_TRAP: Record<TrapMode, string[]> = {
 
 type RecChoice = "correct_24" | "overwrite_1" | "shortcircuit_1";
 
-export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, confidence, theme }) => {
-  const [trap, setTrap] = useState<TrapMode>("factorial");
-  const [factN, setFactN] = useState<number>(4);
-  const [fibN, setFibN] = useState<number>(5);
-  const [memoize, setMemoize] = useState<boolean>(false);
-  const [targetVal, setTargetVal] = useState<number>(68);
+export const RecursionLab: React.FC<Props> = ({
+  onPredictCommit,
+  hasCommitted,
+  confidence,
+  theme,
+  initialConfig,
+  onConfigChange,
+  onShareProblem,
+  shareCopied,
+  hotkeySignal,
+}) => {
+  const [trap, setTrap] = useState<TrapMode>(() => initialConfig?.trap ?? "factorial");
+  const [factN, setFactN] = useState<number>(() => Math.max(3, Math.min(6, initialConfig?.factN ?? 4)));
+  const [fibN, setFibN] = useState<number>(() => Math.max(3, Math.min(7, initialConfig?.fibN ?? 5)));
+  const [memoize, setMemoize] = useState<boolean>(() => initialConfig?.memoize ?? false);
+  const [targetVal, setTargetVal] = useState<number>(() => initialConfig?.targetVal ?? 68);
 
   const [choice, setChoice] = useState<RecChoice | null>(null);
-  const [stepIdx, setStepIdx] = useState<number>(0);
+  const [stepIdx, setStepIdx] = useState<number>(() => (initialConfig?.trap === "fibonacci" ? 999 : 0));
+  const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null);
   const [autoPlaying, setAutoPlaying] = useState<boolean>(false);
   const [revealed, setRevealed] = useState<boolean>(hasCommitted);
+
+  useEffect(() => {
+    if (!initialConfig) return;
+    if (initialConfig.trap !== undefined) setTrap(initialConfig.trap);
+    if (initialConfig.factN !== undefined) setFactN(Math.max(3, Math.min(6, initialConfig.factN)));
+    if (initialConfig.fibN !== undefined) setFibN(Math.max(3, Math.min(7, initialConfig.fibN)));
+    if (initialConfig.memoize !== undefined) setMemoize(initialConfig.memoize);
+    if (initialConfig.targetVal !== undefined) setTargetVal(initialConfig.targetVal);
+  }, [initialConfig?.trap, initialConfig?.factN, initialConfig?.fibN, initialConfig?.memoize, initialConfig?.targetVal]);
+
+  useEffect(() => {
+    onConfigChange?.({ trap, factN, fibN, memoize, targetVal });
+  }, [trap, factN, fibN, memoize, targetVal, onConfigChange]);
 
   const trace = useMemo(() => {
     if (trap === "factorial") return buildFactorialTrace(factN);
@@ -365,9 +492,24 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
     return buildBinarySearchTrace(targetVal);
   }, [trap, factN, fibN, memoize, targetVal]);
 
+  // Exact O(2^n) vs O(n) memoized call-count comparison for current fibN
+  const fibSavings = useMemo(() => {
+    const naiveTrace = buildFibTrace(fibN, false);
+    const memoTrace = buildFibTrace(fibN, true);
+    const naiveCalls = naiveTrace[naiveTrace.length - 1]?.totalCallsSoFar ?? 0;
+    const memoCalls = memoTrace[memoTrace.length - 1]?.totalCallsSoFar ?? 0;
+    const saved = Math.max(0, naiveCalls - memoCalls);
+    const savedPct = naiveCalls > 0 ? Math.round((saved / naiveCalls) * 100) : 0;
+    return { naiveCalls, memoCalls, saved, savedPct };
+  }, [fibN]);
+
   const safeStepIdx = Math.min(stepIdx, trace.length - 1);
   const snap = trace[safeStepIdx];
   const interactiveUnlocked = revealed || trap !== "factorial";
+
+  // Full call-tree nodes for clickable inspection (for Fibonacci we show the full tree up to current step, or all nodes once inspected!)
+  const fullTraceNodes = trace[trace.length - 1]?.treeNodes ?? snap.treeNodes;
+  const visibleNodes = trap === "fibonacci" ? snap.treeNodes : fullTraceNodes;
 
   useEffect(() => {
     if (!autoPlaying) return;
@@ -378,22 +520,37 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
     const id = window.setTimeout(() => {
       const next = Math.min(trace.length - 1, safeStepIdx + 1);
       setStepIdx(next);
+      setSelectedNodeId(trace[next].activeNodeId);
       soundEngine.playPluck(trace[next].depth, trace[next].isReturning);
-    }, 520);
+    }, 500);
     return () => window.clearTimeout(id);
   }, [autoPlaying, safeStepIdx, trace]);
 
-  const jumpStep = (next: number) => {
-    const clamped = Math.max(0, Math.min(trace.length - 1, next));
-    setStepIdx(clamped);
-    soundEngine.playPluck(trace[clamped].depth, trace[clamped].isReturning);
+  const jumpStep = useCallback(
+    (next: number, focusNodeId?: number) => {
+      const clamped = Math.max(0, Math.min(trace.length - 1, next));
+      setStepIdx(clamped);
+      setSelectedNodeId(focusNodeId ?? trace[clamped].activeNodeId);
+      soundEngine.playPluck(trace[clamped].depth, trace[clamped].isReturning);
+    },
+    [trace]
+  );
+
+  const handleNodeClick = (node: TreeNode) => {
+    setAutoPlaying(false);
+    // If already viewing this node's push step and it has a distinct return step, toggle to return step!
+    const targetStep =
+      safeStepIdx === node.pushStepIdx && node.returnStepIdx !== undefined && node.returnStepIdx !== node.pushStepIdx
+        ? node.returnStepIdx
+        : node.pushStepIdx;
+    jumpStep(targetStep, node.id);
   };
 
   const switchTrap = (nextTrap: TrapMode) => {
     soundEngine.playDetent(true);
     setTrap(nextTrap);
     setAutoPlaying(false);
-    // Start Fibonacci at full tree or near-peak step so visual contrast is immediate!
+    setSelectedNodeId(null);
     if (nextTrap === "fibonacci") {
       setStepIdx(999);
     } else {
@@ -401,12 +558,13 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
     }
   };
 
-  const handleCommit = () => {
+  const handleCommit = useCallback(() => {
     if (!choice) return;
     setRevealed(true);
     setTrap("factorial");
     setFactN(4);
     setStepIdx(3); // Peak depth of fact(4)
+    setSelectedNodeId(4);
 
     const correct = choice === "correct_24";
     const miscId =
@@ -426,18 +584,43 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
           ? "Shared-Variable Overwrite"
           : "Base-Case Immediate Exit",
       summary: correct
-        ? "Predicted fact(4) = 24 across 4 isolated frames"
+        ? "Predicted fact(4) = 24 across 4 isolated frames (0x7FF0–0x7F30)"
         : choice === "overwrite_1"
           ? "Predicted shared n overwritten to 1 (1×1×1×1)"
           : "Predicted base case exits immediately with 1",
       predictedValue: choice === "correct_24" ? "24" : "1",
       groundTruthValue: "24 (4 isolated frames)",
     });
-  };
+  }, [choice, confidence, onPredictCommit]);
+
+  const handleReset = useCallback(() => {
+    soundEngine.playDetent(true);
+    setAutoPlaying(false);
+    setStepIdx(0);
+    setSelectedNodeId(null);
+  }, []);
+
+  const lastHotkeySeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!hotkeySignal || hotkeySignal.seq === lastHotkeySeqRef.current) return;
+    lastHotkeySeqRef.current = hotkeySignal.seq;
+    if (hotkeySignal.kind === "reset") {
+      handleReset();
+    } else if (hotkeySignal.kind === "run") {
+      if (interactiveUnlocked) {
+        if (safeStepIdx >= trace.length - 1) setStepIdx(0);
+        setAutoPlaying((a) => !a);
+      } else if (choice) {
+        handleCommit();
+      }
+    }
+  }, [hotkeySignal, interactiveUnlocked, safeStepIdx, trace.length, choice, handleCommit, handleReset]);
 
   const treeLayout = useMemo(() => {
-    const nodes = snap.treeNodes;
-    if (nodes.length === 0) return { positions: new Map<number, { x: number; y: number }>(), width: 640, height: 175 };
+    const nodes = visibleNodes;
+    if (nodes.length === 0) {
+      return { positions: new Map<number, { x: number; y: number }>(), width: 640, height: 175, nodeW: 50 };
+    }
 
     const childrenMap = new Map<number | null, TreeNode[]>();
     for (const n of nodes) {
@@ -445,6 +628,17 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
       list.push(n);
       childrenMap.set(n.parentId, list);
     }
+
+    // Count leaves first to tune spacing cleanly for fib(7) (21 leaves)
+    const countLeaves = (id: number): number => {
+      const kids = childrenMap.get(id) || [];
+      if (kids.length === 0) return 1;
+      return kids.reduce((acc, k) => acc + countLeaves(k.id), 0);
+    };
+    const roots = childrenMap.get(null) || [];
+    const totalLeaves = roots.reduce((acc, r) => acc + countLeaves(r.id), 0);
+    const leafStep = totalLeaves > 14 ? 46 : totalLeaves > 8 ? 54 : 62;
+    const nodeW = totalLeaves > 14 ? 44 : 52;
 
     let leafCursor = 0;
     const xMap = new Map<number, number>();
@@ -454,7 +648,7 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
       if (depth > maxDepth) maxDepth = depth;
       const kids = childrenMap.get(id) || [];
       if (kids.length === 0) {
-        const x = leafCursor * 58 + 36;
+        const x = leafCursor * leafStep + 34;
         leafCursor++;
         xMap.set(id, x);
         return x;
@@ -465,23 +659,30 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
       return midX;
     };
 
-    const roots = childrenMap.get(null) || [];
     roots.forEach((r) => assign(r.id, 0));
 
     const positions = new Map<number, { x: number; y: number }>();
-    const contentW = leafCursor * 58 + 20;
-    const rawW = Math.max(640, contentW + 32);
+    const contentW = leafCursor * leafStep + 24;
+    const rawW = Math.max(640, contentW + 30);
     const offsetX = Math.max(0, (rawW - contentW) / 2);
+    const rowGap = maxDepth >= 5 ? 36 : 42;
     for (const n of nodes) {
       positions.set(n.id, {
         x: (xMap.get(n.id) ?? 40) + offsetX,
-        y: 26 + n.depth * 42,
+        y: 24 + n.depth * rowGap,
       });
     }
-    return { positions, width: rawW, height: Math.max(175, (maxDepth + 1) * 42 + 24) };
-  }, [snap.treeNodes]);
+    return {
+      positions,
+      width: rawW,
+      height: Math.max(176, (maxDepth + 1) * rowGap + 24),
+      nodeW,
+    };
+  }, [visibleNodes]);
 
   const pal = CANVAS_PALETTES[theme];
+  const activeFrameIds = useMemo(() => new Set(snap.frames.map((f) => f.id)), [snap.frames]);
+  const highlightedNodeId = selectedNodeId ?? snap.activeNodeId;
 
   return (
     <>
@@ -506,11 +707,12 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
               <button
                 className="btn btn-sm btn-ghost"
                 style={{ padding: "3px 6px" }}
-                disabled={factN <= 2}
+                disabled={factN <= 3}
                 onClick={() => {
                   soundEngine.playDetent();
-                  setFactN((n) => Math.max(2, n - 1));
+                  setFactN((n) => Math.max(3, n - 1));
                   setStepIdx(0);
+                  setSelectedNodeId(null);
                 }}
                 aria-label="Decrease n"
               >
@@ -524,6 +726,7 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
                   soundEngine.playDetent();
                   setFactN((n) => Math.min(6, n + 1));
                   setStepIdx(0);
+                  setSelectedNodeId(null);
                 }}
                 aria-label="Increase n"
               >
@@ -544,6 +747,7 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
                     soundEngine.playDetent();
                     setFibN((n) => Math.max(3, n - 1));
                     setStepIdx(999);
+                    setSelectedNodeId(null);
                   }}
                   aria-label="Decrease Fibonacci n"
                 >
@@ -552,11 +756,12 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
                 <button
                   className="btn btn-sm btn-ghost"
                   style={{ padding: "3px 6px" }}
-                  disabled={fibN >= 6}
+                  disabled={fibN >= 7}
                   onClick={() => {
                     soundEngine.playDetent();
-                    setFibN((n) => Math.min(6, n + 1));
+                    setFibN((n) => Math.min(7, n + 1));
                     setStepIdx(999);
+                    setSelectedNodeId(null);
                   }}
                   aria-label="Increase Fibonacci n"
                 >
@@ -570,6 +775,7 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
                   soundEngine.playChime();
                   setMemoize((m) => !m);
                   setStepIdx(999);
+                  setSelectedNodeId(null);
                   setAutoPlaying(false);
                 }}
               >
@@ -581,15 +787,16 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
           {trap === "bsearch" && (
             <div className="preset-strip">
               <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-muted)" }}>Target:</span>
-              {[14, 42, 68, 50].map((v) => (
+              {BSEARCH_TARGETS.map((v) => (
                 <button
                   key={v}
                   className={`preset-btn ${targetVal === v ? "active" : ""}`}
-                  style={{ padding: "3px 8px", fontSize: 11 }}
+                  style={{ padding: "3px 7px", fontSize: 11 }}
                   onClick={() => {
                     soundEngine.playDetent();
                     setTargetVal(v);
                     setStepIdx(0);
+                    setSelectedNodeId(null);
                   }}
                 >
                   {v === 50 ? "50 (Miss)" : v}
@@ -602,11 +809,20 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
 
       {/* Spacious Visual Instrument Stage */}
       <div className="stack-visual-stage">
-        {/* Fibonacci Live Call-Tree (Crimson Redundant vs Emerald Memo Hit) */}
+        {/* Fibonacci Live Clickable Bezier Call-Tree + O(2^n) vs O(n) Comparison Badge */}
         {trap === "fibonacci" && (
           <div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-              <div className="mono" style={{ fontSize: 11, color: "var(--ink-secondary)", display: "flex", gap: 12 }}>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                marginBottom: 6,
+              }}
+            >
+              <div className="mono" style={{ fontSize: 11, color: "var(--ink-secondary)", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                 <span>
                   Calls: <strong style={{ color: "var(--ink)" }}>{snap.totalCallsSoFar}</strong>
                 </span>
@@ -616,8 +832,13 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
                     {snap.redundantCallsSoFar}
                   </strong>
                 </span>
+                <span className="complexity-badge" title="Total calls at current n: naive exponential vs memoized linear">
+                  O(2ⁿ) <strong>{fibSavings.naiveCalls}</strong> vs O(n) <strong>{fibSavings.memoCalls}</strong>{" "}
+                  <span style={{ color: "var(--emerald)" }}>−{fibSavings.savedPct}%</span>
+                </span>
               </div>
-              <div className="mono" style={{ fontSize: 10.5, display: "flex", gap: 10, color: "var(--ink-muted)" }}>
+              <div className="mono" style={{ fontSize: 10, display: "flex", gap: 10, color: "var(--ink-muted)" }}>
+                <span>Click any node → jump frame</span>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                   <span className="swatch" style={{ background: "var(--vermilion)" }} /> Redundant
                 </span>
@@ -632,48 +853,99 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
                 viewBox={`0 0 ${treeLayout.width} ${treeLayout.height}`}
                 style={{ width: "100%", height: "auto", minHeight: 196, display: "block" }}
               >
-                {snap.treeNodes.map((node) => {
+                {/* Crisp Cubic Bezier Call-Tree Edges */}
+                {visibleNodes.map((node) => {
                   if (node.parentId === null) return null;
                   const p = treeLayout.positions.get(node.parentId);
                   const c = treeLayout.positions.get(node.id);
                   if (!p || !c) return null;
+                  const y1 = p.y + 13;
+                  const y2 = c.y - 13;
+                  const midY = (y1 + y2) * 0.5;
+                  const isOnActivePath = activeFrameIds.has(node.id) && activeFrameIds.has(node.parentId);
+                  const stroke = isOnActivePath
+                    ? pal.cobalt
+                    : node.isRedundant
+                      ? pal.vermilion
+                      : node.isCacheHit
+                        ? pal.emerald
+                        : pal.inkMuted;
                   return (
-                    <line
+                    <path
                       key={`e-${node.id}`}
-                      x1={p.x}
-                      y1={p.y + 13}
-                      x2={c.x}
-                      y2={c.y - 13}
-                      stroke={node.isRedundant ? pal.vermilion : node.isCacheHit ? pal.emerald : pal.inkMuted}
-                      strokeWidth={node.isRedundant || node.isCacheHit ? 2 : 1.2}
+                      d={`M ${p.x} ${y1} C ${p.x} ${midY}, ${c.x} ${midY}, ${c.x} ${y2}`}
+                      fill="none"
+                      stroke={stroke}
+                      strokeOpacity={isOnActivePath ? 0.95 : node.isRedundant || node.isCacheHit ? 0.85 : 0.45}
+                      strokeWidth={isOnActivePath ? 2.4 : node.isRedundant || node.isCacheHit ? 1.85 : 1.2}
                       strokeDasharray={node.isCacheHit ? "4 3" : undefined}
+                      strokeLinecap="round"
                     />
                   );
                 })}
-                {snap.treeNodes.map((node) => {
+                {/* Interactive Clickable Tree Nodes synced with 0x7FF0 Stack Frames */}
+                {visibleNodes.map((node) => {
                   const pos = treeLayout.positions.get(node.id);
                   if (!pos) return null;
-                  const stroke = node.isCacheHit
-                    ? pal.emerald
-                    : node.isRedundant
-                      ? pal.vermilion
-                      : node.state === "active"
-                        ? pal.cobalt
-                        : pal.inkSoft;
-                  const fill = node.isCacheHit
-                    ? pal.emeraldSoft
-                    : node.isRedundant
-                      ? pal.vermilionSoft
-                      : node.state === "active"
-                        ? pal.cobaltSoft
-                        : pal.bg;
+                  const isSelected = highlightedNodeId === node.id;
+                  const isOnStack = activeFrameIds.has(node.id);
+                  const stroke = isSelected
+                    ? pal.cobalt
+                    : node.isCacheHit
+                      ? pal.emerald
+                      : node.isRedundant
+                        ? pal.vermilion
+                        : isOnStack
+                          ? pal.cobalt
+                          : pal.inkSoft;
+                  const fill = isSelected
+                    ? pal.cobaltSoft
+                    : node.isCacheHit
+                      ? pal.emeraldSoft
+                      : node.isRedundant
+                        ? pal.vermilionSoft
+                        : isOnStack
+                          ? pal.cobaltSoft
+                          : pal.bg;
+                  const halfW = treeLayout.nodeW / 2;
                   return (
-                    <g key={node.id} transform={`translate(${pos.x}, ${pos.y})`}>
-                      <rect x={-25} y={-13} width={50} height={26} rx={6} fill={fill} stroke={stroke} strokeWidth={1.7} />
+                    <g
+                      key={node.id}
+                      transform={`translate(${pos.x}, ${pos.y})`}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => handleNodeClick(node)}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Inspect ${node.label} at stack address ${node.addr}`}
+                    >
+                      <title>{`${node.label} · Frame ${node.addr} · Click to inspect stack`}</title>
+                      {isSelected && (
+                        <rect
+                          x={-halfW - 3}
+                          y={-16}
+                          width={treeLayout.nodeW + 6}
+                          height={32}
+                          rx={8}
+                          fill="none"
+                          stroke={pal.cobalt}
+                          strokeWidth={1.6}
+                          strokeOpacity={0.55}
+                        />
+                      )}
+                      <rect
+                        x={-halfW}
+                        y={-13}
+                        width={treeLayout.nodeW}
+                        height={26}
+                        rx={6}
+                        fill={fill}
+                        stroke={stroke}
+                        strokeWidth={isSelected ? 2.2 : 1.6}
+                      />
                       <text
                         textAnchor="middle"
                         y={3.5}
-                        fontSize="10"
+                        fontSize={treeLayout.nodeW < 48 ? "9" : "10"}
                         fontWeight="700"
                         fontFamily="IBM Plex Mono, monospace"
                         fill={stroke}
@@ -686,6 +958,47 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
                 })}
               </svg>
             </div>
+          </div>
+        )}
+
+        {/* Factorial Clickable Call-Chain Strip once unlocked (syncs with 0x7FF0 frames) */}
+        {trap === "factorial" && interactiveUnlocked && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              flexWrap: "wrap",
+              padding: "6px 10px",
+              borderRadius: 8,
+              background: "var(--bg-card)",
+              border: "1px solid var(--border)",
+            }}
+          >
+            <span className="mono" style={{ fontSize: 10, color: "var(--ink-muted)", marginRight: 4 }}>
+              CALL CHAIN (click node):
+            </span>
+            {fullTraceNodes.map((node, idx) => {
+              const isSelected = highlightedNodeId === node.id;
+              const isOnStack = activeFrameIds.has(node.id);
+              return (
+                <React.Fragment key={node.id}>
+                  {idx > 0 && <span className="mono" style={{ color: "var(--ink-muted)", fontSize: 11 }}>→</span>}
+                  <button
+                    className={`preset-btn ${isSelected ? "active" : ""}`}
+                    style={{
+                      padding: "3px 8px",
+                      fontSize: 11,
+                      fontFamily: "var(--font-mono)",
+                      borderColor: isOnStack && !isSelected ? "var(--cobalt-border)" : undefined,
+                    }}
+                    onClick={() => handleNodeClick(node)}
+                  >
+                    {node.label} <span style={{ opacity: 0.72, fontSize: 9.5 }}>{node.addr}</span>
+                  </button>
+                </React.Fragment>
+              );
+            })}
           </div>
         )}
 
@@ -730,7 +1043,7 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
           </div>
         )}
 
-        {/* Synchronized Code Plate + Stack-Frame Memory Tower */}
+        {/* Synchronized Code Plate + Stack-Frame Memory Tower (0x7FF0) */}
         <div className="stack-split">
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div className="code-plate" style={{ flex: 1 }}>
@@ -768,62 +1081,70 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
             )}
           </div>
 
-          {/* Isolated Call-Stack Memory Tower */}
-          <div className="stack-tower" style={{ minHeight: trap === "fibonacci" ? 136 : 265 }}>
+          {/* Isolated Call-Stack Memory Tower anchored at 0x7FF0 */}
+          <div className="stack-tower" style={{ minHeight: trap === "fibonacci" ? 136 : 248 }}>
             {interactiveUnlocked ? (
-              snap.frames.map((fr, idx) => (
-                <div
-                  key={`${fr.id}-${idx}`}
-                  className={`stack-frame ${
-                    fr.status === "active"
-                      ? "active-frame"
-                      : fr.status === "returning" || fr.status === "cached"
-                        ? "returning-frame"
-                        : fr.status === "redundant"
-                          ? "redundant-frame"
-                          : ""
-                  }`}
-                >
-                  <div>
-                    <div className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
-                      #{idx + 1} {fr.call}{" "}
-                      <span style={{ fontWeight: 500, color: "var(--ink-muted)", fontSize: 10.5 }}>{fr.addr}</span>
-                    </div>
-                    <div style={{ fontSize: 11, color: "var(--ink-secondary)" }}>{fr.pending}</div>
-                  </div>
+              snap.frames.map((fr, idx) => {
+                const isSelected = highlightedNodeId === fr.id;
+                return (
                   <div
-                    className="mono"
-                    style={{
-                      padding: "2px 8px",
-                      borderRadius: 5,
-                      background:
-                        fr.status === "redundant"
-                          ? "var(--vermilion-soft)"
-                          : fr.status === "cached" || fr.status === "returning"
-                            ? "var(--emerald-soft)"
-                            : "var(--cobalt-soft)",
-                      border: `1px solid ${
-                        fr.status === "redundant"
-                          ? "var(--vermilion-border)"
-                          : fr.status === "cached" || fr.status === "returning"
-                            ? "var(--emerald-border)"
-                            : "var(--cobalt-border)"
-                      }`,
-                      color:
-                        fr.status === "redundant"
-                          ? "var(--vermilion)"
-                          : fr.status === "cached" || fr.status === "returning"
-                            ? "var(--emerald)"
-                            : "var(--cobalt)",
-                      fontWeight: 700,
-                      fontSize: 11,
-                      whiteSpace: "nowrap",
+                    key={`${fr.id}-${idx}`}
+                    onClick={() => {
+                      soundEngine.playDetent();
+                      setSelectedNodeId(fr.id);
                     }}
+                    style={{ cursor: "pointer" }}
+                    className={`stack-frame ${
+                      fr.status === "active"
+                        ? "active-frame"
+                        : fr.status === "returning" || fr.status === "cached"
+                          ? "returning-frame"
+                          : fr.status === "redundant"
+                            ? "redundant-frame"
+                            : ""
+                    } ${isSelected ? "selected-frame" : ""}`}
                   >
-                    {fr.locals}
+                    <div>
+                      <div className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
+                        #{idx + 1} {fr.call}{" "}
+                        <span style={{ fontWeight: 600, color: "var(--brass)", fontSize: 10.5 }}>{fr.addr}</span>
+                      </div>
+                      <div style={{ fontSize: 11, color: "var(--ink-secondary)" }}>{fr.pending}</div>
+                    </div>
+                    <div
+                      className="mono"
+                      style={{
+                        padding: "2px 8px",
+                        borderRadius: 5,
+                        background:
+                          fr.status === "redundant"
+                            ? "var(--vermilion-soft)"
+                            : fr.status === "cached" || fr.status === "returning"
+                              ? "var(--emerald-soft)"
+                              : "var(--cobalt-soft)",
+                        border: `1px solid ${
+                          fr.status === "redundant"
+                            ? "var(--vermilion-border)"
+                            : fr.status === "cached" || fr.status === "returning"
+                              ? "var(--emerald-border)"
+                              : "var(--cobalt-border)"
+                        }`,
+                        color:
+                          fr.status === "redundant"
+                            ? "var(--vermilion)"
+                            : fr.status === "cached" || fr.status === "returning"
+                              ? "var(--emerald)"
+                              : "var(--cobalt)",
+                        fontWeight: 700,
+                        fontSize: 11,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {fr.locals}
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             ) : (
               <div
                 style={{
@@ -834,7 +1155,7 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
                 }}
               >
                 <div className="serif" style={{ fontSize: 17, fontWeight: 600, color: "var(--ink)", marginBottom: 6 }}>
-                  Call-Stack Memory Bench
+                  Call-Stack Memory Bench (0x7FF0)
                 </div>
                 <div style={{ fontSize: 12, color: "var(--ink-muted)", lineHeight: 1.5 }}>
                   Commit your mental model for <code className="mono">fact(4)</code> below to watch isolated frames
@@ -889,6 +1210,9 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
             >
               Step <ChevronRight size={13} />
             </button>
+            <button className="btn btn-sm btn-ghost" onClick={handleReset} title="Reset trace">
+              <RotateCcw size={12} />
+            </button>
           </div>
 
           <input
@@ -897,16 +1221,33 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
             max={Math.max(0, trace.length - 1)}
             value={safeStepIdx}
             aria-label="Execution step scrubber"
-            style={{ flex: 1, minWidth: 140 }}
+            style={{ flex: 1, minWidth: 120 }}
             onChange={(e) => {
               setAutoPlaying(false);
               jumpStep(Number(e.target.value));
             }}
           />
 
-          <span className="mono" style={{ fontSize: 11, color: "var(--ink-muted)", whiteSpace: "nowrap" }}>
-            Step {snap.step}/{trace.length} · Depth {snap.frames.length}
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span className="mono" style={{ fontSize: 11, color: "var(--ink-muted)", whiteSpace: "nowrap" }}>
+              Step {snap.step}/{trace.length} · Depth {snap.frames.length}
+            </span>
+            {onShareProblem && (
+              <button
+                className={`btn btn-sm btn-ghost share-btn ${shareCopied ? "copied" : ""}`}
+                onClick={() =>
+                  onShareProblem({
+                    plate: "recursion",
+                    recursion: { trap, factN, fibN, memoize, targetVal },
+                  })
+                }
+                title="Copy shareable teacher problem link"
+              >
+                {shareCopied ? <Check size={12} /> : <Link2 size={12} />}
+                {shareCopied ? "Copied" : "Share"}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -916,9 +1257,26 @@ export const RecursionLab: React.FC<Props> = ({ onPredictCommit, hasCommitted, c
           <span style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)" }}>
             Predict <code className="mono">fact(4)</code> return value &amp; Frame #1&apos;s <code className="mono">n</code>:
           </span>
-          <button className="btn btn-sm btn-primary" disabled={!choice} onClick={handleCommit}>
-            <Play size={12} /> {revealed ? "Re-verify Stack" : "Verify & Run Stack"}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {!interactiveUnlocked && onShareProblem && (
+              <button
+                className={`btn btn-sm btn-ghost share-btn ${shareCopied ? "copied" : ""}`}
+                onClick={() =>
+                  onShareProblem({
+                    plate: "recursion",
+                    recursion: { trap, factN, fibN, memoize, targetVal },
+                  })
+                }
+                title="Copy shareable teacher problem link"
+              >
+                {shareCopied ? <Check size={12} /> : <Link2 size={12} />}
+                {shareCopied ? "Copied" : "Share"}
+              </button>
+            )}
+            <button className="btn btn-sm btn-primary" disabled={!choice} onClick={handleCommit}>
+              <Play size={12} /> {revealed ? "Re-verify Stack" : "Verify & Run Stack"}
+            </button>
+          </div>
         </div>
 
         <div className="predict-row">

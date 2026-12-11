@@ -17,8 +17,8 @@ const FRAMING_BY_LAB: Record<
   { question: string; cue: string }
 > = {
   impetus: {
-    question: "When the tether snaps at 12 o'clock, what path does the bob actually follow?",
-    cue: "Sketch directly from the release point on the parchment, calibrate your confidence above, then click Release & Compare.",
+    question: "When the tether snaps at the release gate, what path does the bob actually follow?",
+    cue: "Drag the brass dial to position the release gate anywhere around 360°, sketch your predicted path on the parchment, calibrate confidence above, then click Release & Compare.",
   },
   bayes: {
     question: "When a rare condition tests positive, how likely is it a true case versus a false alarm?",
