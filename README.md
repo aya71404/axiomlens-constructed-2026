@@ -1,58 +1,60 @@
-# AxiomLens — Counterfactual Misconception Laboratory (ConstructEd 2026 Submission Write-Up)
+# AxiomLens — Explorable STEM Misconception Monograph & Instrument Bench
 
-> **Ready-to-paste Devpost Submission Write-Up** (strictly aligned with the ConstructEd 2026 rubric: **30% Educational Problem**, **25% Creativity**, **25% Solution Quality**, **20% Evaluation & Planning**, including transparent AI-tool disclosure).
+> **ConstructEd 2026 Hackathon Submission** · Built in the editorial tradition of Bartosz Ciechanowski, Bret Victor's *Explorable Explanations*, and *Distill.pub*.
 
----
-
-## 1. The Educational Problem (30% — Clarity & Significance)
-
-Across STEM education, learners routinely pass homework and standardized quizzes while holding deeply entrenched, scientifically false mental models — an issue learning scientists call the **Illusion of Competence**. Classic large-scale studies demonstrate this starkly:
-
-- **Newtonian Mechanics (Hestenes et al., 1992; Hake, 1998):** Across 6,542 physics students in 62 courses, traditional passive instruction achieved an average normalized learning gain of only $g = 0.23 \pm 0.04$ on the Force Concept Inventory. Even students who calculate $F = ma$ flawlessly still predict that an object released from circular motion will keep curving due to "acquired impetus" (McCloskey, 1983).
-- **Probabilistic Reasoning (Kahneman & Tversky, 1973; Gigerenzer & Hoffrage, 1995):** Even trained physicians routinely misestimate $P(\text{Disease} \mid \text{Positive Test})$ by 5× because they confuse sensitivity with posterior probability and neglect base rates.
-- **Computer Science (Götschi, Sanders & Galpin, 2003):** Novice programmers map loop mental models onto recursion, believing deeper calls overwrite a shared local variable `n` or that hitting a base case immediately terminates the entire call chain.
-- **Optimization & ML Intuition (Dauphin et al., 2014):** Students generalize 1D parabolic calculus ($f'(x) = 0 \Rightarrow \text{minimum}$) to high-dimensional non-convex landscapes, failing to anticipate learning-rate oscillation divergence or flat saddle plateaus.
-
-**Why existing EdTech and generic AI tutors fail:** Modern LLM wrappers accelerate *answer generation*, which *worsens* passive fluency. When a student asks a chatbot "explain Bayes' theorem" or "why does a puck fly tangent?", the explanation sounds obvious, never triggers **cognitive conflict**, and leaves the underlying misconception completely intact.
+**AxiomLens** is a browser-native, zero-backend **Counterfactual STEM Misconception Laboratory** that helps students and teachers uncover, quantify, and dismantle entrenched STEM misconceptions before memorizing formulas.
 
 ---
 
-## 2. What We Built: AxiomLens (25% Creativity + 25% Prototype Quality)
+## Signature Differentiators
 
-**AxiomLens** is a browser-native **Counterfactual Misconception Laboratory** uniting all three ConstructEd 2026 themes (*Understand & Diagnose*, *Explain & Explore*, *Support & Empower*). Rather than lecturing or administering rote multiple-choice quizzes, every module enforces a rigorous 4-stage **Predict–Observe–Diagnose–Transfer (PODT)** learning loop:
+### 1. Archival Scientific Monograph & Brass Instrument Bench (+ Observatory Ink Mode)
+- Designed as a sunlit, museum-grade **Paper Monograph** (`#F7F4EC` archival paper, `#FFFDF8` elevated parchment cards, 1px engineering drafting grid, `#141923` editorial ink, `#C83E2B` vermilion hypothesis ink, `#1B55C2` cobalt Newtonian ground truth, `#157347` botanical emerald verification, `#9A6B2F` warm brass) paired with `Newsreader`, `Plus Jakarta Sans`, and `IBM Plex Mono`, plus a 1-click **Observatory Ink** dark-mode toggle.
+- Pure **Web Audio API Acoustic Instrument Engine (`src/utils/soundEngine.ts`)**: zero external audio files — synthesizes crisp mechanical micrometer detents on sliders, brass tether-release snaps, harmonic plucked strings mapped directly to call-stack depth, and warm transfer-mastery chimes (with a 1-click Header Mute/Unmute toggle).
 
-1. **Commit & Calibrate (Predict):** Before seeing any explanation, the learner commits an explicit mental-model prediction *and* sets a **Confidence Calibration slider (10–100%)**. This surfaces the most dangerous failure mode in education: **High-Confidence Misconceptions** (wrong prediction at $\ge 70\%$ confidence).
-2. **Counterfactual Side-by-Side Observation (Observe):** Real-time interactive Canvas & DOM simulations animate the learner's **vermilion ghost prediction** simultaneously alongside **cobalt ground-truth dynamics** across four foundational STEM labs:
-   - **Orbital Release Lab (Physics):** 60fps tether-release simulator comparing curvilinear impetus / radial flinging ghosts against Newton's First Law tangent trajectory with velocity vectors and slow-motion inspection.
-   - **Base-Rate Matrix Lab (Probability):** Dynamic 1,000-person natural-frequency icon matrix visually contrasting True Positives vs. False Positives, plus live counterfactual sliders for prevalence, sensitivity, and false-positive rate.
-   - **Call-Stack Time Machine (Computer Science):** Step-by-step forward/backward call-stack frame tower with synchronized code-line highlighting proving lexical scope isolation (`n = 4, 3, 2, 1`) and return-time unwinding.
-   - **Saddle & Momentum Lab (Calculus & ML):** Real-time non-convex loss-landscape race contrasting Vanilla Gradient Descent stalling in a local saddle trap against Momentum SGD escaping into the global basin, with interactive learning-rate divergence controls ($\eta > 2/L$).
-3. **Research-Grounded Misconception Diagnosis & Cross-Domain Knowledge Graph (Diagnose):** A deterministic diagnostic engine maps prediction errors to 8 named cognitive misconceptions cited directly from education literature, updating a live **Interactive Concept & Misconception Knowledge Graph** that even reveals cross-domain transfers (e.g., *Newtonian Inertia $\rightarrow$ Gradient Momentum*).
-4. **Hybrid Socratic Reconstruction & Novel Transfer Verification (Support & Empower):** Guided zero-key Socratic micro-dialogues lead the learner to derive the contradiction themselves, followed by a **novel-context Transfer Check** (e.g., airport anomaly scanners, grinding-wheel sparks, recursive print order) to prove durable conceptual change — plus an **optional BYOK (Bring Your Own Key) live LLM Socratic tutor** that runs purely client-side without locking out judges or classrooms that lack API keys.
+### 2. Plate I — "Draw Your Prediction First" RK4 Orbital Bench (`src/labs/ImpetusLab.tsx`)
+- Before releasing the tethered bob, the learner **sketches their predicted trajectory directly onto the 2x Retina parchment canvas** via mouse or touch as a vermilion dashed ink curve.
+- Clicking **Release & Compare** integrates true orbital and force-free dynamics with a **4th-order Runge-Kutta (RK4)** solver, renders live point-to-point error bridges, computes the exact **RMS L2 Divergence (px & % of radius)** and initial exit angle, automatically classifies the drawn curve's historical misconception (*Medieval Impetus Carry-Over*, *Curved Momentum Decay*, *Centrifugal Radial Fling*, or *Straight-Down Velocity Reset*), and benchmarks against **Hestenes, Wells & Swackhamer (1992), *Force Concept Inventory*, *The Physics Teacher* 30(3):141–158**.
+- Includes a live **Counterexample Sandbox** to vary orbital velocity $v_0$ and tether radius $R$.
 
----
+### 3. Plate II — Eddy (1982) & Custom Natural-Frequency Bayesian Matrix (`src/labs/BayesLab.tsx`)
+- Features 3 published/canonical presets — led by **Eddy's (1982) Harvard Medical School Mammography Study** (1.0% base rate, 79.2% sensitivity, 9.6% false-positive rate → 7.7% true posterior, where 95 of 100 physicians estimated 70–80%) — plus a **Live Custom Counterexample Builder** where teachers or students type any condition name and vary Base Rate (`0.01%–50%`), Sensitivity, and False-Positive Rate.
+- A 1,000-particle spring-physics 2x Retina canvas immediately re-partitions citizens into True Positive (emerald), False Positive (vermilion), False Negative (brass), and True Negative clusters.
 
-## 3. Evaluation Plan & Classroom Pilot Roadmap (20% — Depth of Evaluation & Planning)
+### 4. Plate III — 3-Trap Call-Tree & Stack-Frame Time Machine (`src/labs/RecursionLab.tsx`)
+- Switch among **3 classic CS1 misconception traps** with forward/back scrubbing, Auto-Step playback, and harmonic pitch mapped to stack depth:
+  1. **Factorial Stack Frames (`fact(n)`)**: simulated memory addresses (`0x1040`, `0x1080`, …) proving private per-frame `local n` bindings and return-time unwinding.
+  2. **Exponential Fibonacci Call-Tree (`fib(n)`)**: live SVG call tree highlighting **redundant recomputed subcalls in vermilion** vs. a **1-click Memoization Cache toggle** turning cached hits **botanical emerald** with a live `memo = { ... }` table.
+  3. **Binary Search Half-Interval (`bsearch`)**: live sorted-array interval strip showing `[lo .. mid .. hi]` shrinking logarithmically alongside isolated stack frames.
+- Grounded in **Sorva (2013), *Notional machines and introductory programming education*, ACM TOCE 13(2), Article 8** and **Götschi, Sanders & Galpin (2003), SIGCSE**.
 
-AxiomLens ships with built-in, privacy-first **local-only Learning Science Telemetry** (`Learning Telemetry` tab + one-click JSON export) designed to support formal classroom evaluation without collecting PII:
+### 5. Plate IV — Custom `f(x, y)` Safe AST Contour & 3-Optimizer Race (`src/labs/GradientLab.tsx`)
+- Embeds a **zero-`eval` Recursive-Descent Math Expression Parser (`src/utils/mathParser.ts`)** supporting `x, y, pi, e, sin, cos, tan, exp, abs, sqrt, ln, log, tanh, +, -, *, /, ^` while strictly rejecting unknown identifiers, property access, or injection payloads.
+- Includes 4 mathematical presets (*Twin Local Minima*, *Saddle Trap*, *Narrow Rosenbrock Valley*, *Egg-Crate Oscillations*) plus live custom formula entry; clicking anywhere on the 2x Retina topographic contour map drops **Vanilla SGD (vermilion)**, **Momentum SGD (cobalt)**, and **Adam (emerald)** side-by-side.
 
-### Quantitative Evaluation Metrics (Implemented Live in Prototype)
-1. **Hake's Normalized Learning Gain ($g$):**
-   $$g = \frac{\text{Post-Transfer Mastery} - \text{Pre-Prediction Accuracy}}{1 - \text{Pre-Prediction Accuracy}}$$
-   - *Benchmark Target:* Achieve $g \ge 0.48$ (matching Hake's Interactive Engagement upper band vs. $g \approx 0.23$ for passive lecture).
-2. **Metacognitive Calibration (Brier Score):**
-   $$\text{Brier} = \frac{1}{N} \sum_{i=1}^{N} \left(\frac{\text{confidence}_i}{100} - y_i\right)^2$$
-   - Tracks whether learners become better calibrated about what they truly know vs. false fluency.
-3. **High-Confidence Misconception Resolution Rate:** Percentage of errors made at $\ge 70\%$ confidence that subsequently pass novel-context transfer checks.
-
-### 3-Phase Pilot & Scaling Plan
-- **Phase 1 — Classroom A/B Micro-Pilot (Weeks 1–3, $n = 40\text{–}60$ HS/Intro Undergrad students):** Randomized crossover study comparing (A) text + standard LLM explanation vs. (B) AxiomLens PODT labs, measuring immediate transfer score AND 14-day delayed retention.
-- **Phase 2 — Teacher Authoring Schema (Weeks 4–6):** Package the `curriculum.ts` misconception taxonomy into a declarative JSON spec so physics/CS/math educators can author new counterfactual labs and inspect anonymized class-wide misconception heatmaps.
-- **Phase 3 — Accessibility & Open OER Packaging (Weeks 7–10):** Add full keyboard navigation + ARIA live descriptions for Canvas simulations, Spanish/Mandarin localization, and SCORM/LTI 1.3 classroom LMS export.
+### 6. Printable Classroom Evidence Certificate & Local Psychometric Telemetry (`src/components/TelemetryView.tsx`)
+- Computes **Hake's Normalized Learning Gain ($g$)**, **Brier Metacognitive Calibration Score**, High-Confidence Trap counts, and an inline **Brier Calibration Reliability Curve SVG**.
+- Includes **1-Click Print Classroom Evidence Certificate** (archival print-ready HTML/SVG report with learner/course header, Hake & Brier metrics, embedded calibration SVG, empirical divergence table, and published citations) plus **Pilot JSON Export** — 100% client-side with zero student PII leaving the browser.
 
 ---
 
-## 4. Technical Architecture & Transparent AI Disclosure
+## Running Locally
 
-- **Stack:** React 18, TypeScript, Vite 6, native HTML5 2D Canvas & SVG (zero bloated chart dependencies, instant sub-second static hosting, 100% functional offline).
-- **AI Assistance Disclosure (per ConstructEd 2026 guidelines):** AI coding assistants (Antigravity / Gemini) were used to accelerate TypeScript scaffolding, Canvas animation loops, CSS design tokens, and drafting the evaluation protocol. All pedagogical design choices (Predict–Observe–Diagnose–Transfer flow, misconception taxonomy grounded in Hake/McCloskey/Gigerenzer/Götschi, Brier calibration telemetry, and end-to-end interactive verification) were directed, inspected, and tested to ensure scientific accuracy and zero broken flows.
+```bash
+npm install
+npm run dev      # Local Vite dev server
+npm run build    # TypeScript typecheck + production bundle
+```
+
+---
+
+## Published Education Research Grounding
+
+- **Hestenes, D., Wells, M., & Swackhamer, G. (1992).** *Force Concept Inventory.* The Physics Teacher, 30(3), 141–158.
+- **Hake, R. R. (1998).** *Interactive-engagement versus traditional methods: A six-thousand-student survey of mechanics test data for introductory physics courses.* American Journal of Physics, 66(1), 64–74.
+- **McCloskey, M. (1983).** *Intuitive Physics.* Scientific American, 248(4), 122–130.
+- **Eddy, D. M. (1982).** *Probabilistic reasoning in clinical medicine: Problems and opportunities.* In Kahneman, Slovic & Tversky (Eds.), *Judgment Under Uncertainty*. Cambridge University Press.
+- **Gigerenzer, G., & Hoffrage, U. (1995).** *How to improve Bayesian reasoning without instruction: Frequency formats.* Psychological Review, 102(4), 684–704.
+- **Sorva, J. (2013).** *Notional machines and introductory programming education.* ACM Transactions on Computing Education (TOCE), 13(2), Article 8.
+- **Götschi, T., Sanders, I., & Galpin, V. (2003).** *Mental models of recursion.* ACM SIGCSE Bulletin, 35(1), 346–350.
+- **Dauphin, Y. N., et al. (2014).** *Identifying and attacking the saddle point problem in high-dimensional non-convex optimization.* NeurIPS 2014.

@@ -46,6 +46,15 @@ export interface ConceptEdge {
   relation: string;
 }
 
+export interface EmpiricalMetrics {
+  label: string;
+  summary: string;
+  divergencePx?: number;
+  divergencePct?: number;
+  predictedValue?: string;
+  groundTruthValue?: string;
+}
+
 export interface LabAttempt {
   labId: LabId;
   predictedCorrectly: boolean;
@@ -53,6 +62,7 @@ export interface LabAttempt {
   diagnosedMisconceptionId: string | null;
   transferPassed: boolean;
   timestamp: number;
+  empirical?: EmpiricalMetrics;
 }
 
 export const CONCEPT_NODES: ConceptNode[] = [
@@ -61,7 +71,7 @@ export const CONCEPT_NODES: ConceptNode[] = [
     labId: "impetus",
     label: "Newtonian Inertia",
     domain: "Physics",
-    x: 150,
+    x: 145,
     y: 95,
     summary: "Force-free objects preserve instantaneous velocity vector, not path curvature.",
     misconceptionId: "curvilinear-impetus",
@@ -71,7 +81,7 @@ export const CONCEPT_NODES: ConceptNode[] = [
     labId: "impetus",
     label: "Centripetal Release",
     domain: "Physics",
-    x: 150,
+    x: 145,
     y: 235,
     summary: "Removing inward tension sets radial acceleration to zero instantaneously.",
     misconceptionId: "radial-flinging",
@@ -101,7 +111,7 @@ export const CONCEPT_NODES: ConceptNode[] = [
     labId: "recursion",
     label: "Isolated Stack Frames",
     domain: "Computer Science",
-    x: 600,
+    x: 605,
     y: 95,
     summary: "Every recursive invocation allocates its own local variable bindings on the call stack.",
     misconceptionId: "shared-var-overwrite",
@@ -111,7 +121,7 @@ export const CONCEPT_NODES: ConceptNode[] = [
     labId: "recursion",
     label: "Return-Time Unwinding",
     domain: "Computer Science",
-    x: 600,
+    x: 605,
     y: 235,
     summary: "Pending arithmetic waits suspended inside each frame until callee frames return.",
     misconceptionId: "base-case-shortcircuit",
@@ -121,7 +131,7 @@ export const CONCEPT_NODES: ConceptNode[] = [
     labId: "gradient",
     label: "Step-Size Stability",
     domain: "Optimization",
-    x: 825,
+    x: 835,
     y: 95,
     summary: "Oversized learning rates overshoot steep valley walls and diverge instead of converging faster.",
     misconceptionId: "bigger-lr-faster",
@@ -131,7 +141,7 @@ export const CONCEPT_NODES: ConceptNode[] = [
     labId: "gradient",
     label: "Momentum & Saddles",
     domain: "Optimization",
-    x: 825,
+    x: 835,
     y: 235,
     summary: "Zero gradient does not guarantee a global minimum; accumulated velocity escapes flat saddles.",
     misconceptionId: "zero-grad-optimum",
@@ -151,61 +161,75 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "curvilinear-impetus": {
     id: "curvilinear-impetus",
     labId: "impetus",
-    name: "Curvilinear Impetus Fallacy",
+    name: "Medieval Impetus Carry-Over (Curvilinear Impetus)",
     shortLabel: "Curved Impetus",
-    literatureRef: "McCloskey (1983), Force Concept Inventory (Hestenes et al., 1992)",
-    symptom: "Predicting that an object released from circular motion continues curving due to 'acquired circular momentum'.",
-    whyBrainsBelieveIt: "Humans intuitively assign a 'memory of path shape' (medieval impetus theory) rather than separating instantaneous velocity from active net force.",
-    counterExamplePrompt: "Watch the cyan ground-truth trajectory vs your vermilion ghost path right at t = 0 after the string snaps.",
+    literatureRef:
+      "Hestenes, Wells & Swackhamer (1992), Force Concept Inventory, The Physics Teacher 30(3):141–158; McCloskey (1983)",
+    symptom:
+      "Sketching a trajectory that continues curving clockwise after the tether snaps, as if circular motion left 'acquired circular impetus' inside the bob.",
+    whyBrainsBelieveIt:
+      "Pre-Newtonian intuition assigns a 'memory of path shape' (Jean Buridan's medieval impetus theory) rather than separating instantaneous velocity from active net force.",
+    counterExamplePrompt:
+      "Inspect the vermilion hand-drawn curve vs. the cobalt RK4 ground-truth tangent right at t = 0 after the brass tether snaps.",
     socraticSteps: [
       {
-        question: "The instant the tether snaps, what horizontal net force is still pulling the puck inward toward the center?",
+        question:
+          "The instant the tether snaps at the release gate, what horizontal net force is still pulling the bob inward toward the pivot hub?",
         choices: [
           {
-            text: "Zero — the string is gone, so no inward force exists anymore.",
+            text: "Zero — the string is severed, so inward centripetal force drops to 0 N instantaneously.",
             isInsight: true,
-            feedback: "Exactly! With zero net force, Newton's First Law forbids any change in velocity direction. A curved path requires continuous acceleration.",
+            feedback:
+              "Exactly! With zero net force, Newton's First Law forbids any change in velocity direction. Every degree of curvature requires continuous inward acceleration.",
           },
           {
-            text: "A fading circular force stored inside the puck from spinning.",
+            text: "A fading circular momentum stored inside the bob from spinning around the hub.",
             isInsight: false,
-            feedback: "Notice in the simulation: the puck doesn't bend even 1 degree after release. Forces are interactions between objects, never stored inside a single object.",
+            feedback:
+              "Look at the RK4 cobalt trace: curvature drops to strictly zero on frame 1 after release. Forces are interactions between objects, never stored inside a single body.",
           },
         ],
       },
       {
-        question: "If velocity direction cannot change once net force drops to zero, which geometric line matches the puck's instantaneous velocity vector?",
+        question:
+          "If velocity direction cannot change once net force vanishes, which geometric line matches the bob's instantaneous velocity vector?",
         choices: [
           {
             text: "The straight tangent line perpendicular to the radius at the release point.",
             isInsight: true,
-            feedback: "Locked in! Tangential velocity is perpendicular to the radius — removing centripetal force preserves that exact straight tangent.",
+            feedback:
+              "Precisely! Tangential velocity is perpendicular to the radius — removing centripetal force preserves that exact straight tangent with 0 px divergence.",
           },
           {
-            text: "Straight outward along the radius away from the center.",
+            text: "A gently widening spiral that eventually straightens out.",
             isInsight: false,
-            feedback: "Check the velocity arrow right before release: it was pointing sideways (tangential), never radially outward!",
+            feedback:
+              "Even a gently widening spiral bends continuously, which would require an invisible inward force still tugging on the bob after release!",
           },
         ],
       },
     ],
     transferQuestion: {
-      prompt: "Transfer Check: A marble rolls rapidly around the inside of a flat curved C-shaped tube lying on a frictionless table. What path does it take immediately after exiting the open end?",
+      prompt:
+        "Transfer Check (FCI Analog): A steel marble rolls rapidly around the inside of a flat C-shaped curved channel lying on a frictionless table. What path does it take immediately after exiting the open end?",
       options: [
         {
-          label: "A straight line tangent to the exit opening of the tube.",
+          label: "A straight line tangent to the exit opening of the channel.",
           isCorrect: true,
-          explanation: "Correct! Once the tube wall stops pushing inward, zero horizontal force acts on the marble, so it travels straight along its exit tangent.",
+          explanation:
+            "Verified! Once the channel wall stops exerting an inward normal force, net horizontal force is zero and the marble continues straight along its exit tangent.",
         },
         {
-          label: "A gradually widening spiral curve that straightens out after a few meters.",
+          label: "A gradually widening curve that straightens out after a short distance.",
           isCorrect: false,
-          explanation: "That is the classic Curvilinear Impetus misconception — there is no 'fading curve' once wall normal force vanishes.",
+          explanation:
+            "That is the classic Curved Momentum Decay / Impetus Carry-Over fallacy documented on FCI Item 6.",
         },
         {
           label: "Straight sideways perpendicular to the exit mouth.",
           isCorrect: false,
-          explanation: "Its velocity right before exiting points directly along the tube's tangent, not perpendicular to it.",
+          explanation:
+            "Its velocity right before exiting points directly along the channel's tangent, never perpendicular to it.",
         },
       ],
     },
@@ -213,41 +237,102 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "radial-flinging": {
     id: "radial-flinging",
     labId: "impetus",
-    name: "Centrifugal Flinging Fallacy",
+    name: "Centrifugal Radial-Fling Fallacy",
     shortLabel: "Radial Fling",
-    literatureRef: "Halloun & Hestenes (1985), Common Sense Concepts About Motion",
-    symptom: "Predicting the puck flies radially straight outward away from the center when released.",
-    whyBrainsBelieveIt: "Inside a turning car we feel pushed outward against the door — a fictitious effect of our own inertia — tricking us into imagining a real outward radial force.",
-    counterExamplePrompt: "Inspect the velocity arrow right at release: it points 90 degrees sideways, never away from the hub.",
+    literatureRef:
+      "Hestenes, Wells & Swackhamer (1992), Force Concept Inventory (Taxonomy CF), The Physics Teacher 30(3):141–158",
+    symptom:
+      "Sketching the bob flying radially straight outward away from the pivot hub upon tether release.",
+    whyBrainsBelieveIt:
+      "Inside a turning car we feel pressed outward against the door — a fictitious frame effect of our own straight-line inertia — tricking us into imagining a real outward radial force.",
+    counterExamplePrompt:
+      "Inspect the cobalt velocity arrow right before release: it points 90° sideways (tangential), with strictly zero outward radial component.",
     socraticSteps: [
       {
-        question: "Before the string snapped, which direction was the puck actually moving at the release point?",
+        question: "Before the tether snapped, which direction was the bob actually moving at the top of the orbit?",
         choices: [
           {
-            text: "Sideways (tangential to the circle), perpendicular to the string.",
+            text: "Purely sideways (tangential to the circle), perpendicular to the tether.",
             isInsight: true,
-            feedback: "Spot on! Because it had zero outward radial velocity before release, removing the string cannot magically create outward radial speed.",
+            feedback:
+              "Spot on! Because radial velocity was zero before release, removing tension cannot instantaneously manufacture an outward radial kick.",
           },
           {
-            text: "Directly outward away from the center pin.",
+            text: "Directly outward away from the central pivot hub.",
             isInsight: false,
-            feedback: "If it were moving outward, the circle's radius would have been growing before release! Its motion was purely tangential.",
+            feedback:
+              "If it had outward radial velocity, the circle's radius would already have been expanding before release!",
           },
         ],
       },
     ],
     transferQuestion: {
-      prompt: "Transfer Check: Sparks fly off a spinning metal grinding wheel. In what direction do the sparks travel the instant they detach?",
+      prompt:
+        "Transfer Check: Incandescent sparks detach from the rim of a spinning metal grinding wheel. In what direction do they fly the instant they break free?",
       options: [
         {
-          label: "Straight along the tangent to the rim at the point of detachment.",
+          label: "Straight along the tangent to the rim at the exact point of detachment.",
           isCorrect: true,
-          explanation: "Correct! That's why sparks form straight tangent beams off a grinder wheel rather than radiating outward like spokes.",
+          explanation:
+            "Verified! That is why grinder sparks form crisp straight tangent beams rather than radiating outward like wheel spokes.",
         },
         {
-          label: "Radially straight out from the center axle like bicycle spokes.",
+          label: "Radially straight outward from the center axle like bicycle spokes.",
           isCorrect: false,
-          explanation: "Spokes point radially, whereas detached sparks keep their tangential rim velocity!",
+          explanation:
+            "Bicycle spokes point radially, whereas detached sparks retain their purely tangential rim velocity!",
+        },
+      ],
+    },
+  },
+  "straight-down-drop": {
+    id: "straight-down-drop",
+    labId: "impetus",
+    name: "Instantaneous Velocity-Reset / Straight-Down Drop Fallacy",
+    shortLabel: "Straight-Down Drop",
+    literatureRef:
+      "McCloskey, Washburn & Felch (1983), Journal of Experimental Psychology: Learning, Memory, and Cognition; Hestenes et al. (1992)",
+    symptom:
+      "Sketching the bob plummeting straight downward or snapping back toward the hub the instant the driving tether disappears.",
+    whyBrainsBelieveIt:
+      "Learners conflate 'no force acting' with 'velocity resets to zero' (Aristotelian motion: force is needed to maintain speed) or forget horizontal inertial carry-over.",
+    counterExamplePrompt:
+      "Compare your downward sketch against the RK4 cobalt trace: horizontal velocity v_x persists undiminished because F_x = 0.",
+    socraticSteps: [
+      {
+        question:
+          "On a frictionless horizontal bench, once the string snaps, does anything push backward to cancel the bob's rightward speed v_x?",
+        choices: [
+          {
+            text: "Nothing pushes backward — inertia preserves v_x identically, carrying the bob straight horizontally.",
+            isInsight: true,
+            feedback:
+              "Exactly! Stopping or dropping straight down would require an immense backward impulse to erase the bob's existing horizontal momentum.",
+          },
+          {
+            text: "Without the string pulling it, its forward speed immediately vanishes.",
+            isInsight: false,
+            feedback:
+              "That is Aristotelian physics (v ∝ F). In Newtonian mechanics, acceleration is proportional to force (a = F/m), so zero force preserves constant velocity!",
+          },
+        ],
+      },
+    ],
+    transferQuestion: {
+      prompt:
+        "Transfer Check: A runner sprinting at constant speed holds a heavy brass ball at chest height and simply opens their fingers to let go (ignore air resistance). Where does the ball land?",
+      options: [
+        {
+          label: "Forward along a parabola, hitting the ground right beside the runner's feet.",
+          isCorrect: true,
+          explanation:
+            "Verified! The ball retains the runner's forward horizontal velocity while gravity accelerates it downward — it never drops straight behind where it was released.",
+        },
+        {
+          label: "Directly beneath the exact ground spot where the fingers opened, far behind the runner.",
+          isCorrect: false,
+          explanation:
+            "That is the Straight-Down Drop misconception (McCloskey, 1983). Releasing an object does not erase its horizontal velocity!",
         },
       ],
     },
@@ -257,39 +342,49 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
     labId: "bayes",
     name: "Base-Rate Neglect & Inverse Probability Confusion",
     shortLabel: "Base-Rate Neglect",
-    literatureRef: "Kahneman & Tversky (1973); Gigerenzer & Hoffrage (1995) Natural Frequencies",
-    symptom: "Estimating P(Disease | Positive) close to the test's 95% sensitivity while ignoring that 99% of the population is healthy.",
-    whyBrainsBelieveIt: "Our brains swap P(Positive | Disease) = 95% with P(Disease | Positive) and ignore how a tiny 5% false-positive rate multiplied by 990 healthy people swamps 10 sick people.",
-    counterExamplePrompt: "Look at the 1,000-person icon grid: count the emerald True Positives versus the vermilion False Positives!",
+    literatureRef:
+      "Eddy (1982), Harvard Medical School Mammography Study; Gigerenzer & Hoffrage (1995), Psychological Review 102(4):684–704",
+    symptom:
+      "Estimating P(Condition | Positive) close to the test's sensitivity while ignoring how overwhelmingly large the healthy population is.",
+    whyBrainsBelieveIt:
+      "In Eddy's (1982) classic study, 95 out of 100 physicians swapped P(Positive | Disease) with P(Disease | Positive), overlooking that even a modest false-positive rate applied to ~990 healthy individuals swamps ~8–10 true positives.",
+    counterExamplePrompt:
+      "Look at the 1,000-person natural-frequency particle bench: directly compare the botanical emerald True Positives against the vermilion False Positives!",
     socraticSteps: [
       {
-        question: "Out of 1,000 people with 1% prevalence, only ~10 actually have the condition and ~990 are healthy. With a 5% false-positive rate, roughly how many HEALTHY people test positive?",
+        question:
+          "Out of 1,000 people with a 1% base rate, only ~10 truly have the condition and ~990 are healthy. Even a 5%–10% false-positive rate flags how many HEALTHY people?",
         choices: [
           {
-            text: "About 50 healthy people (5% of 990) — more than 5× the ~10 truly sick positives!",
+            text: "Roughly 50 to 95 healthy people — outnumbering the ~8–10 truly affected positives by 5× to 12×!",
             isInsight: true,
-            feedback: "Boom! Natural frequencies shatter the illusion instantly: ~10 true positives vs ~50 false positives means ~16% actual risk, not 95%.",
+            feedback:
+              "Natural frequencies break the illusion immediately! When you count real people instead of abstract conditional percentages, the false-alarm majority is unmistakable.",
           },
           {
-            text: "About 5 people, because the false-positive rate is only 5%.",
+            text: "Only about 5 people, because the false-positive rate is a small percentage.",
             isInsight: false,
-            feedback: "Look closely: 5% of 100 is 5, so 5% of 990 healthy people is nearly 50 false alarms!",
+            feedback:
+              "Check the healthy denominator: 5% of 100 is 5, so 5% of 990 healthy people is nearly 50 false alarms (and 9.6% in Eddy's study is ~95 false alarms!).",
           },
         ],
       },
     ],
     transferQuestion: {
-      prompt: "Transfer Check: An airport AI anomaly scanner flags 99% of real threats, has a 1% false alarm rate, and only 1 in 10,000 travelers is an actual threat. If the alarm rings, what is true?",
+      prompt:
+        "Transfer Check: An airport AI anomaly scanner flags 99% of real threats, has a 1% false-alarm rate, and only 1 in 10,000 travelers is an actual threat. If the alarm triggers, what is true?",
       options: [
         {
-          label: "Roughly 99% of alarms are STILL false positives (~100 false alarms per 1 real threat).",
+          label: "Roughly 99% of alarms are STILL false positives (~100 false alarms per 1 true threat).",
           isCorrect: true,
-          explanation: "Mastered! Out of 10,000 travelers, ~1 is a true positive while 1% × 9,999 ≈ 100 are false alarms -> P(Threat | Alarm) ≈ 1%.",
+          explanation:
+            "Mastered! Out of 10,000 travelers, ~1 is a true positive while 1% × 9,999 ≈ 100 are false alarms → P(Threat | Alarm) ≈ 1%.",
         },
         {
-          label: "There is a 99% chance the flagged traveler is a real threat.",
+          label: "There is a 99% probability that the flagged traveler is a real threat.",
           isCorrect: false,
-          explanation: "That swaps P(Alarm | Threat) with P(Threat | Alarm) and ignores the 1-in-10,000 base rate.",
+          explanation:
+            "That swaps P(Alarm | Threat) with P(Threat | Alarm) and neglects the 1-in-10,000 base rate.",
         },
       ],
     },
@@ -297,41 +392,51 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "prosecutor-fallacy": {
     id: "prosecutor-fallacy",
     labId: "bayes",
-    name: "Inverse Conditional Over-Under Calibration",
+    name: "Inverse Conditional Calibration Drift",
     shortLabel: "Prior Miscalibration",
-    literatureRef: "Eddy (1982); Gigerenzer (2002) Calculated Risks",
-    symptom: "Misweighting the balance between disease prevalence, sensitivity, and false-positive rate when updating posterior belief.",
-    whyBrainsBelieveIt: "Multiplying ratios in percentage space is unintuitive; converting to natural headcounts out of 1,000 makes Bayesian updating visually transparent.",
-    counterExamplePrompt: "Drag the Prevalence and False-Positive sliders to watch how the ratio of emerald-to-vermilion squares shifts dynamically.",
+    literatureRef:
+      "Eddy (1982) in Judgment Under Uncertainty; Gigerenzer & Hoffrage (1995), Psychological Review 102(4):684–704",
+    symptom:
+      "Misweighting the interaction between base prevalence, sensitivity, and false-positive rate when updating posterior probability.",
+    whyBrainsBelieveIt:
+      "Combining ratios mentally in percentage notation is cognitively opaque; converting rates into concrete natural headcounts out of 1,000 reveals exactly which lever controls posterior precision.",
+    counterExamplePrompt:
+      "Use the Custom Counterexample Sandbox below to halve the False-Positive Rate vs. raising Sensitivity and watch the emerald-to-vermilion ratio shift.",
     socraticSteps: [
       {
-        question: "If you cut the False-Positive Rate in half (from 5% to 2.5%) while keeping 1% prevalence, what happens to P(Disease | Positive)?",
+        question:
+          "For a rare condition (1% prevalence), which instrument improvement raises P(Condition | Positive) more dramatically?",
         choices: [
           {
-            text: "It rises noticeably (nearly doubles) because false alarms drop from ~50 to ~25.",
+            text: "Cutting the False-Positive Rate in half (slashing the large crowd of vermilion false alarms).",
             isInsight: true,
-            feedback: "Exactly! For rare conditions, reducing false positives improves posterior precision far more than nudging sensitivity from 95% to 99%.",
+            feedback:
+              "Exactly! When prevalence is low, false alarms dominate the denominator — halving false positives nearly doubles positive predictive value.",
           },
           {
-            text: "Barely changes, because sensitivity is still 95%.",
+            text: "Increasing Sensitivity by +4% while leaving False-Positive Rate unchanged.",
             isInsight: false,
-            feedback: "Test it with the False-Positive slider! False positives dominate the denominator when prevalence is low.",
+            feedback:
+              "Test both in the live Sandbox! Adding 4% sensitivity catches <1 extra sick person per 1,000 while leaving dozens of false alarms untouched.",
           },
         ],
       },
     ],
     transferQuestion: {
-      prompt: "Transfer Check: You have budget to upgrade ONE spec of a rare-disease (0.5% prevalence) screening test currently at 95% sensitivity and 4% false-positive rate. Which upgrade raises positive predictive value MORE?",
+      prompt:
+        "Transfer Check: You have budget to upgrade ONE spec of a rare-disease (0.5% prevalence) screen currently at 95% sensitivity and 4% false-positive rate. Which upgrade raises Positive Predictive Value more?",
       options: [
         {
           label: "Cutting the false-positive rate from 4% down to 1%.",
           isCorrect: true,
-          explanation: "Correct! Reducing false alarms by 4× slashes the denominator dramatically, jumping PPV from ~11% to ~32%.",
+          explanation:
+            "Verified! Slashing false alarms by 4× collapses the denominator, lifting PPV from ~10.7% to ~32.3%.",
         },
         {
           label: "Raising sensitivity from 95% up to 99%.",
           isCorrect: false,
-          explanation: "That only adds ~0.2 true positives per 1,000 people while leaving ~40 false positives untouched.",
+          explanation:
+            "That adds only ~0.2 true positives per 1,000 people while leaving ~40 false positives intact (PPV moves barely 0.4 points).",
         },
       ],
     },
@@ -339,41 +444,51 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "shared-var-overwrite": {
     id: "shared-var-overwrite",
     labId: "recursion",
-    name: "Shared-Variable Frame Overwrite Fallacy",
+    name: "Shared-Variable Loop Mental Model of Recursion",
     shortLabel: "Stack Overwrite",
-    literatureRef: "Götschi, Sanders & Galpin (2003), Mental Models of Recursion (SIGCSE)",
-    symptom: "Thinking that when `compute(n-1)` runs, it overwrites the caller's local `n` (treating recursion like a loop with one global variable).",
-    whyBrainsBelieveIt: "Novice programmers transfer their mental model of `for`/`while` loops (where `n` is mutated in a single memory slot) directly onto recursive calls.",
-    counterExamplePrompt: "Step through the Call-Stack Frame Tower: watch Frame #1 hold `n = 4` frozen in memory while Frame #2 creates a brand-new `n = 3`!",
+    literatureRef:
+      "Sorva (2013), Notional Machines & Intro Programming, ACM TOCE 13(2); Götschi, Sanders & Galpin (2003), SIGCSE",
+    symptom:
+      "Assuming that recursive calls mutate a single shared variable `n` (transferring a `for`-loop mental model onto a LIFO call stack).",
+    whyBrainsBelieveIt:
+      "Sorva (2013) shows novices lack an explicit notional machine for memory frames: without seeing separate activation records allocated per call, brains assume `n` lives in one overwritten slot.",
+    counterExamplePrompt:
+      "Scrub the Call-Stack Frame Memory Inspector: notice Frame #1 keeps `n = 4` frozen at address `0x1040` while Frame #2 creates an independent `n = 3` at `0x1080`.",
     socraticSteps: [
       {
-        question: "When `calc(4)` calls `calc(3)` and `calc(3)` eventually hits `n = 1`, what value is stored in `calc(4)`'s local variable `n` when control returns to it?",
+        question:
+          "When `fact(4)` invokes `fact(3)` and the deepest frame hits `n = 1`, what value remains inside `fact(4)`'s local `n` slot when control unwinds back to Frame #1?",
         choices: [
           {
-            text: "Still `n = 4` — each call owns an isolated stack frame in memory.",
+            text: "Still `n = 4` — every recursive invocation allocates its own isolated activation frame on the stack.",
             isInsight: true,
-            feedback: "Yes! That is why `n + calc(n-1)` adds 4 + 3 + 2 + 1 = 10 during unwinding instead of adding 1 + 1 + 1 + 1.",
+            feedback:
+              "Exactly! Each frame owns a private copy of `n`, so unwinding evaluates `1 → 2×1=2 → 3×2=6 → 4×6=24` instead of multiplying `1×1×1×1`.",
           },
           {
-            text: "`n` was overwritten to `1` by the deeper recursive calls.",
+            text: "`n` was overwritten down to `1` by the deeper calls.",
             isInsight: false,
-            feedback: "Look at the Call-Stack Tower in the lab: Frame #1's box keeps `n = 4` completely untouched while frames stack above it.",
+            feedback:
+              "Inspect the memory addresses in the Stack Inspector: Frame #1's local binding `n = 4` never changes while frames push above it.",
           },
         ],
       },
     ],
     transferQuestion: {
-      prompt: "Transfer Check: Consider `f(n)`: if `n == 0` return `0`; else print `n`, call `f(n - 1)`, then print `n` again. What does `f(2)` print?",
+      prompt:
+        "Transfer Check: Consider `f(n)`: if `n == 0` return; else print `n`, call `f(n - 1)`, then print `n` again. What does `f(2)` print?",
       options: [
         {
-          label: "2, 1, 1, 2 (descending on entry, ascending as isolated frames unwind).",
+          label: "2, 1, 1, 2 (descending on frame push, ascending as isolated frames unwind).",
           isCorrect: true,
-          explanation: "Nailed it! Each suspended frame remembers its own local `n` after `f(n - 1)` returns.",
+          explanation:
+            "Verified! Each suspended stack frame preserves its own private `n` binding after its child call returns.",
         },
         {
           label: "2, 1, 0, 0 (because `n` became 0 at the base case).",
           isCorrect: false,
-          explanation: "That assumes a single shared variable `n` rather than separate stack frames.",
+          explanation:
+            "That reflects the shared-variable overwrite misconception — `n` is never shared across frames.",
         },
       ],
     },
@@ -381,41 +496,50 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "base-case-shortcircuit": {
     id: "base-case-shortcircuit",
     labId: "recursion",
-    name: "Base-Case Immediate-Exit Fallacy",
+    name: "Base-Case Immediate-Exit (Passive-Flow) Fallacy",
     shortLabel: "No-Unwind Fallacy",
-    literatureRef: "Kahney (1983), What Do Novice Programmers Know About Recursion?",
-    symptom: "Believing that hitting `return 1` in the base case immediately terminates the entire function and outputs `1` as the final answer.",
-    whyBrainsBelieveIt: "Students confuse `return` inside a nested frame with `exit()` for the whole program, forgetting the deferred operations waiting in every caller frame below.",
-    counterExamplePrompt: "Scrub backward and forward through steps 5–8 in the Call-Stack Time Machine to watch each suspended `+` operation resolve on the way down.",
+    literatureRef:
+      "Sorva (2013), ACM TOCE 13(2); Kahney (1983), What Do Novice Programmers Know About Recursion?",
+    symptom:
+      "Believing that hitting `return 1` in the base case exits the entire recursion immediately and outputs `1` as the final answer.",
+    whyBrainsBelieveIt:
+      "Novices mentally model recursion as one-way downward looping (the 'looping model' in Götschi et al., 2003), forgetting the deferred work suspended inside every waiting caller frame.",
+    counterExamplePrompt:
+      "Step forward through the unwinding phase (listen to the pitch descend!) to watch each paused multiplication execute one frame at a time.",
     socraticSteps: [
       {
-        question: "When the top frame `sum(1)` executes `return 1`, where does that value `1` go?",
+        question: "When the top stack frame `fact(1)` executes `return 1`, where does that return value travel?",
         choices: [
           {
-            text: "Only one floor down to its immediate caller `sum(2)`, which finishes `2 + 1 = 3`.",
+            text: "Strictly one frame down to its immediate caller `fact(2)`, which finishes `2 * 1 = 2`.",
             isInsight: true,
-            feedback: "Crystal clear! Every `return` pops just ONE stack frame and hands its result to the waiting expression directly underneath.",
+            feedback:
+              "Crystal clear! A `return` pops only ONE frame off the LIFO stack and resolves the suspended expression waiting immediately below.",
           },
           {
-            text: "Directly to the user as the final output of `sum(4)`.",
+            text: "Directly out of the program as the final result of `fact(4)`.",
             isInsight: false,
-            feedback: "Watch the unwinding phase in the visualization: `sum(2)`, `sum(3)`, and `sum(4)` are still paused mid-expression waiting for their return values!",
+            feedback:
+              "Look at the suspended frames below `fact(1)`: `fact(2)`, `fact(3)`, and `fact(4)` are all paused mid-multiplication awaiting their callee's return value!",
           },
         ],
       },
     ],
     transferQuestion: {
-      prompt: "Transfer Check: In `mystery(n) = 1 if n <= 1 else 2 * mystery(n - 1)`, what is returned by `mystery(4)`?",
+      prompt:
+        "Transfer Check: In `pow2(n) = 1 if n <= 0 else 2 * pow2(n - 1)`, what is returned by `pow2(3)`?",
       options: [
         {
-          label: "8 — three pending multiplications by 2 execute as frames unwind (1 → 2 → 4 → 8).",
+          label: "8 — three deferred multiplications by 2 execute during stack unwinding (1 → 2 → 4 → 8).",
           isCorrect: true,
-          explanation: "Exact! Frame 1 returns 1, Frame 2 returns 2, Frame 3 returns 4, Frame 4 returns 8.",
+          explanation:
+            "Verified! Each returning frame hands its value down one level, doubling at every unwind step.",
         },
         {
-          label: "1 — because the base case hits `return 1` and exits.",
+          label: "1 — because the base case hits `return 1` and terminates the entire call.",
           isCorrect: false,
-          explanation: "The base case only returns to `mystery(2)`, triggering the full cascade of pending multiplications.",
+          explanation:
+            "The base case only returns to `pow2(1)`, triggering the cascade of suspended multiplications.",
         },
       ],
     },
@@ -423,41 +547,51 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
   "bigger-lr-faster": {
     id: "bigger-lr-faster",
     labId: "gradient",
-    name: "Bigger Step = Faster Convergence Fallacy",
+    name: "Oversized Step = Faster Convergence Fallacy",
     shortLabel: "LR Overshoot",
-    literatureRef: "Goodfellow, Bengio & Courville (2016); Distill.pub Why Momentum Really Works",
-    symptom: "Assuming a larger learning rate always reaches the valley bottom faster rather than ping-ponging across steep walls and diverging.",
-    whyBrainsBelieveIt: "In flat 1D walking, bigger strides cover distance faster — but in steep quadratic valleys where gradient scales with distance, step size > 2/L amplifies error exponentially.",
-    counterExamplePrompt: "Watch the vermilion trajectory ricochet higher up the valley walls when learning rate exceeds the stability threshold!",
+    literatureRef:
+      "Goodfellow, Bengio & Courville (2016), Deep Learning; Goh (2017), Why Momentum Really Works (Distill.pub)",
+    symptom:
+      "Assuming a larger learning rate always reaches the valley floor faster rather than vaulting over steep curvature walls and diverging.",
+    whyBrainsBelieveIt:
+      "In flat 1D walking, bigger strides cover distance faster — but inside curved valleys where gradient grows with distance from the center, step size η > 2/L amplifies error exponentially.",
+    counterExamplePrompt:
+      "Crank η above 0.85 on the custom 2D contour bench or pick the Narrow Rosenbrock Valley to watch Vanilla SGD ricochet across canyon walls!",
     socraticSteps: [
       {
-        question: "Why does an oversized learning rate make the loss INCREASE even though every step moves downhill?",
+        question:
+          "Why can a large learning rate cause loss to INCREASE even though every single gradient step points strictly downhill?",
         choices: [
           {
-            text: "Each step jumps completely across the valley floor onto a steeper point on the opposite wall.",
+            text: "Each step leaps completely across the valley minimum onto an even higher, steeper point on the opposite wall.",
             isInsight: true,
-            feedback: "Exactly! Local gradient only guarantees descent for infinitesimally small steps — overshooting lands where curvature is even steeper.",
+            feedback:
+              "Exactly! The negative gradient only guarantees descent locally for sufficiently small steps — overshooting enters steeper territory where the next step jumps farther still.",
           },
           {
-            text: "Because the gradient sign flips randomly when learning rate is high.",
+            text: "Because the gradient formula flips sign randomly when η is large.",
             isInsight: false,
-            feedback: "The gradient is still mathematically exact; the step simply flies past the minimum onto a higher opposite slope.",
+            feedback:
+              "The partial derivatives remain mathematically exact; the step simply vaults past the valley bottom.",
           },
         ],
       },
     ],
     transferQuestion: {
-      prompt: "Transfer Check: Your training loss explodes to `NaN` within 5 iterations even though your dataset and loss formula are bug-free. What is the #1 mathematical suspect?",
+      prompt:
+        "Transfer Check: Your neural network training loss explodes to `NaN` within 5 steps even though your data and loss math are bug-free. What is the #1 mathematical suspect?",
       options: [
         {
-          label: "Learning rate exceeds `2 / curvature`, causing unstable oscillation amplification.",
+          label: "Learning rate exceeds the local stability bound `2 / L`, triggering unstable oscillation amplification.",
           isCorrect: true,
-          explanation: "Spot on! Lowering learning rate (or adding warmup / gradient clipping) restores contraction stability.",
+          explanation:
+            "Verified! Reducing learning rate, adding warmup, or using adaptive scaling (Adam) restores contraction stability.",
         },
         {
-          label: "The optimizer got trapped in a flat local minimum.",
+          label: "The optimizer got trapped inside a flat local minimum.",
           isCorrect: false,
-          explanation: "A flat minimum causes stagnation (loss stops moving), never explosive divergence to NaN.",
+          explanation:
+            "A flat minimum stalls progress with near-zero gradients — it never causes explosive divergence to NaN.",
         },
       ],
     },
@@ -467,39 +601,49 @@ export const MISCONCEPTIONS: Record<string, MisconceptionDef> = {
     labId: "gradient",
     name: "Zero-Gradient = Global Minimum Fallacy",
     shortLabel: "Saddle Blindness",
-    literatureRef: "Dauphin et al. (2014), Identifying and Attacking the Saddle Point Problem in High-Dimensional Non-Convex Optimization",
-    symptom: "Assuming that whenever slope ≈ 0 and gradient descent stalls, the model must have reached the lowest possible loss.",
-    whyBrainsBelieveIt: "High-school calculus emphasizes setting f'(x) = 0 to find minima on simple parabolas, hiding how non-convex landscapes are dominated by flat plateaus and saddle ridges.",
-    counterExamplePrompt: "Compare vanilla gradient descent stalling on the plateau vs Momentum carrying velocity straight through into the deeper global basin!",
+    literatureRef:
+      "Dauphin et al. (2014), Identifying and Attacking the Saddle Point Problem in High-Dimensional Non-Convex Optimization (NeurIPS)",
+    symptom:
+      "Assuming that whenever ∇f(x, y) ≈ 0 and Vanilla SGD stalls, the optimizer must have reached the global minimum.",
+    whyBrainsBelieveIt:
+      "Introductory 1D calculus centers on convex parabolas where f'(x) = 0 implies optimality, obscuring how high-dimensional non-convex surfaces are dominated by saddle ridges and suboptimal basins.",
+    counterExamplePrompt:
+      "Watch Vanilla SGD (vermilion) stall inside the local trap or saddle while Momentum (cobalt) and Adam (emerald) carry velocity into the deeper global basin!",
     socraticSteps: [
       {
-        question: "At a flat saddle plateau where the slope is nearly zero, why does Momentum escape while vanilla Gradient Descent freezes?",
+        question:
+          "At a flat saddle shelf or shallow ridge where local slope is near zero, why do Momentum and Adam escape while Vanilla SGD freezes?",
         choices: [
           {
-            text: "Momentum retains velocity accumulated from earlier downward slopes, rolling past the zero-gradient shelf.",
+            text: "Momentum accumulates exponential velocity from earlier downhill slopes, coasting smoothly across flat zero-gradient shelves.",
             isInsight: true,
-            feedback: "You connected Newtonian inertia directly to Deep Learning optimization! (Watch the Knowledge Graph link light up!)",
+            feedback:
+              "You just connected Newtonian Inertia directly to Deep Learning Optimization! Inspect that cross-domain bridge in the Knowledge Graph.",
           },
           {
-            text: "Momentum recomputes the global minimum analytically.",
+            text: "Momentum analytically computes the global minimum before stepping.",
             isInsight: false,
-            feedback: "Momentum only uses local past gradients (exponentially weighted velocity), just like physical inertia rolling over a flat ledge.",
+            feedback:
+              "Momentum uses only local past gradients — exactly like physical inertia rolling a brass ball past a flat ledge.",
           },
         ],
       },
     ],
     transferQuestion: {
-      prompt: "Transfer Check: You notice training loss flattens out early while gradient norms drop close to zero, yet a different random seed reaches a much lower loss. What likely happened?",
+      prompt:
+        "Transfer Check: Training loss plateaus early while gradient norms drop near zero, yet a second run with momentum reaches a much lower loss. What happened in the first run?",
       options: [
         {
-          label: "Vanilla gradient descent stalled near a flat saddle plateau or suboptimal local basin; momentum / Adam helps carry trajectories through.",
+          label: "Vanilla SGD stalled at a flat saddle point or shallow local basin; velocity/adaptive momentum carries trajectories through.",
           isCorrect: true,
-          explanation: "Exactly! Zero gradient is only a necessary condition for a stationary point — never a guarantee of global optimality.",
+          explanation:
+            "Verified! Zero gradient is only a necessary condition for a stationary point — never proof of global optimality.",
         },
         {
-          label: "The learning rate was too large and caused divergence.",
+          label: "The learning rate was too large and caused numerical overflow.",
           isCorrect: false,
-          explanation: "Oversized LR oscillates/diverges rather than freezing with near-zero gradients.",
+          explanation:
+            "Oversized learning rates oscillate wildly and blow up rather than freezing with near-zero gradients.",
         },
       ],
     },
