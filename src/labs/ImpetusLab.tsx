@@ -182,7 +182,7 @@ export const ImpetusLab: React.FC<Props> = ({ onPredictCommit, hasCommitted }) =
       ctx.restore();
       ctx.fillStyle = "#fbbf24";
       ctx.font = "700 10.5px 'JetBrains Mono', monospace";
-      ctx.fillText("RELEASE GATE (F_c → 0)", rx - 74, ry - 15);
+      ctx.fillText("RELEASE GATE (F_c → 0)", rx - 155, ry - 14);
 
       if (!running && !hasCommitted) {
         const preAngle = releaseAngle - 0.6;
